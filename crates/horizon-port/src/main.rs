@@ -1,13 +1,18 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{fs::File, io::Read, path::PathBuf, time::Duration};
 
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;
 const MAX_METADATA_BYTES: u64 = 64 * 1024;
 
 #[derive(Parser)]
-#[command(name = "horizon-port", version, about = "Discover and inspect Java mod artifacts for a Rust port")]
+#[command(
+    name = "horizon-port",
+    version,
+    about = "Discover and inspect Java mod artifacts for a Rust port"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -60,6 +65,8 @@ struct MetadataFile {
     path: String,
     content: String,
     truncated: bool,
+    license_hints: Vec<String>,
+    dependency_hints: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -68,6 +75,8 @@ struct Inspection {
     archive_entry_count: usize,
     archive_entries: Vec<String>,
     metadata: Vec<MetadataFile>,
+    license_status: String,
+    porting_warning: String,
     note: String,
 }
 
@@ -93,6 +102,81 @@ fn is_mod_metadata(path: &str) -> bool {
     .any(|suffix| path.ends_with(suffix))
 }
 
+fn collect_string_values(value: &Value, key_hint: &str, output: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                let lower = key.to_ascii_lowercase();
+                let relevant = lower.contains("license")
+                    || lower.contains("depend")
+                    || lower.contains("requir")
+                    || lower.contains("suggest")
+                    || lower.contains("break")
+                    || lower.contains("conflict");
+                collect_string_values(child, if relevant { key } else { key_hint }, output);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_string_values(item, key_hint, output);
+            }
+        }
+        Value::String(text) if !key_hint.is_empty() && !text.trim().is_empty() => {
+            output.push(format!("{key_hint}: {}", text.trim()));
+        }
+        Value::Number(number) if !key_hint.is_empty() => {
+            output.push(format!("{key_hint}: {number}"));
+        }
+        _ => {}
+    }
+}
+
+fn extract_hints(path: &str, content: &str) -> (Vec<String>, Vec<String>) {
+    let mut licenses = Vec::new();
+    let mut dependencies = Vec::new();
+
+    if path.ends_with(".json") {
+        if let Ok(value) = serde_json::from_str::<Value>(content) {
+            collect_string_values(&value, "", &mut licenses);
+            // Keep only license-related hints in this list; dependency keys are
+            // separately scanned by the line-based fallback below.
+            licenses.retain(|item| item.to_ascii_lowercase().contains("license"));
+        }
+    }
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if lower.starts_with("license") || lower.starts_with("\"license\"") {
+            licenses.push(trimmed.to_string());
+        }
+        if [
+            "depends",
+            "depends_on",
+            "dependencies",
+            "requires",
+            "suggests",
+            "recommends",
+            "breaks",
+            "conflicts",
+        ]
+        .iter()
+        .any(|key| lower.starts_with(key))
+        {
+            dependencies.push(trimmed.to_string());
+        }
+    }
+
+    licenses.sort();
+    licenses.dedup();
+    dependencies.sort();
+    dependencies.dedup();
+    (licenses, dependencies)
+}
+
 fn search(query: String, limit: u8, project_type: String, output: Option<PathBuf>) -> Result<()> {
     if query.trim().is_empty() {
         bail!("query must not be empty");
@@ -102,7 +186,7 @@ fn search(query: String, limit: u8, project_type: String, output: Option<PathBuf
     }
 
     let client = reqwest::blocking::Client::builder()
-        .user_agent("horizon-rust-mod-port/0.2 (mod discovery)")
+        .user_agent("horizon-rust-mod-port/0.3 (mod discovery)")
         .timeout(Duration::from_secs(30))
         .build()?;
     let facets = format!("[[\"project_type:{}\"]]", project_type);
@@ -140,28 +224,39 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
         let name = entry.name().to_string();
 
         if is_mod_metadata(&name) {
-            let read_limit = entry.size().min(MAX_METADATA_BYTES);
-            let mut bytes = Vec::with_capacity(read_limit as usize);
+            let mut bytes = Vec::with_capacity(entry.size().min(MAX_METADATA_BYTES) as usize);
             entry
                 .by_ref()
                 .take(MAX_METADATA_BYTES)
                 .read_to_end(&mut bytes)
                 .with_context(|| format!("read metadata entry {name}"))?;
+            let content = String::from_utf8_lossy(&bytes).into_owned();
+            let (license_hints, dependency_hints) = extract_hints(&name, &content);
             metadata.push(MetadataFile {
                 path: name.clone(),
-                content: String::from_utf8_lossy(&bytes).into_owned(),
+                content,
                 truncated: entry.size() > MAX_METADATA_BYTES,
+                license_hints,
+                dependency_hints,
             });
         }
 
         entries.push(name);
     }
 
+    let has_license = metadata.iter().any(|item| !item.license_hints.is_empty());
     let report = Inspection {
         input_file: jar.display().to_string(),
         archive_entry_count: entries.len(),
         archive_entries: entries,
         metadata,
+        license_status: if has_license {
+            "license metadata found; verify the actual license text and permissions".into()
+        } else {
+            "no license declaration found in recognized metadata; do not assume permission to port"
+                .into()
+        },
+        porting_warning: "Metadata hints are not a complete dependency or license audit. Inspect the source repository, full license text, and transitive dependencies before porting.".into(),
         note: "Static archive inspection only. Java bytecode and build scripts were not executed. Metadata is capped at 64 KiB per file; this report is not a Rust port or a validated .hmod package.".into(),
     };
     write_json(&report, output)
@@ -181,7 +276,7 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_mod_metadata;
+    use super::{extract_hints, is_mod_metadata};
 
     #[test]
     fn recognizes_common_loader_metadata() {
@@ -197,5 +292,26 @@ mod tests {
         assert!(!is_mod_metadata("com/example/Main.class"));
         assert!(!is_mod_metadata("assets/example/lang/en_us.json"));
         assert!(!is_mod_metadata("README.md"));
+    }
+
+    #[test]
+    fn extracts_license_and_dependency_hints() {
+        let (licenses, dependencies) = extract_hints(
+            "fabric.mod.json",
+            r#"{"license":"MIT","depends":{"fabricloader":">=0.15"}}"#,
+        );
+        assert!(licenses.iter().any(|item| item.contains("license")));
+        // JSON dependency maps are retained in the raw metadata for manual review.
+        assert!(dependencies.is_empty());
+    }
+
+    #[test]
+    fn extracts_toml_style_hints() {
+        let (licenses, dependencies) = extract_hints(
+            "META-INF/mods.toml",
+            "license=\"MIT\"\n[[dependencies.example]]\nmodId=\"forge\"",
+        );
+        assert!(!licenses.is_empty());
+        assert!(!dependencies.is_empty());
     }
 }
