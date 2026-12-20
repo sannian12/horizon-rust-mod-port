@@ -44,6 +44,12 @@ cargo build --workspace
 cargo run -p horizon-port -- --help
 ```
 
+## One-click assessment and Rust scaffold
+
+Run **One-click Java mod assessment and Rust scaffold** in GitHub Actions. Enter a Modrinth search query (or an exact project ID), Minecraft version, source loader and desired Horizon Rust template. The workflow searches up to 50 Modrinth candidates and chooses the first project with a published version matching the selected game version and loader. It downloads that exact version, runs the bounded Rust archive/Java AST inspector, creates an official Horizon Rust scaffold, and uploads a ZIP handoff with the report and scaffold.
+
+This is the current one-run discovery and assessment path. The output is deliberately labelled **scaffold only**: it is not a finished port and is not an importable .hmod. The workflow does not execute untrusted Java code, Gradle/Maven tasks or embedded scripts. It does not yet perform dynamic runtime tracing, complete dependency/license auditing, feature-by-feature Rust implementation, or game parity tests. Those gates must be completed before a real .hmod can be built and called importable. A generic Java mod cannot safely or correctly be converted into an equivalent Rust mod by a single mechanical code-generation step.
+
 ## Search and select
 
 Run **Search Java mods** from GitHub Actions and provide a query. Download the `mod-search-results` artifact, choose a project and exact version, then run **Inspect selected mod** with the project ID and version ID.
