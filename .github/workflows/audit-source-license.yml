@@ -1,0 +1,95 @@
+name: Audit source license and Java inventory
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_id:
+        description: Modrinth project ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Resolve Modrinth source URL
+        env:
+          PROJECT_ID: ${{ inputs.project_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          project_id = os.environ["PROJECT_ID"].strip()
+          if not project_id or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" for c in project_id):
+              raise SystemExit("Invalid project ID")
+          req = urllib.request.Request(
+              "https://api.modrinth.com/v2/project/" + project_id,
+              headers={"User-Agent": "horizon-rust-mod-port/0.4"}
+          )
+          with urllib.request.urlopen(req, timeout=20) as r:
+              project = json.load(r)
+          result = {
+              "project_id": project.get("id"),
+              "title": project.get("title"),
+              "license": project.get("license"),
+              "source_url": project.get("source_url"),
+              "issues_url": project.get("issues_url"),
+              "project_url": "https://modrinth.com/mod/" + project_id,
+          }
+          open("source-project.json", "w").write(json.dumps(result, indent=2))
+          print(json.dumps(result, indent=2))
+          PY
+      - name: Inspect public GitHub source tree and license files
+        run: |
+          python3 - <<'PY'
+          import json, re, urllib.request, urllib.error
+          project = json.load(open("source-project.json", encoding="utf-8"))
+          url = project.get("source_url") or ""
+          match = re.match(r"https?://github\\.com/([^/]+)/([^/#?]+)", url)
+          report = {
+              "source_url": url,
+              "github_repository_detected": bool(match),
+              "license_files": [],
+              "java_source_paths": [],
+              "limitations": [
+                  "Only public GitHub repository metadata is inspected.",
+                  "A detected license filename is not a legal determination.",
+                  "Private, non-GitHub, archived, or API-rate-limited sources require manual review."
+              ]
+          }
+          if match:
+              owner, name = match.group(1), match.group(2).removesuffix(".git")
+              headers = {"User-Agent": "horizon-rust-mod-port/0.4", "Accept": "application/vnd.github+json"}
+              def get_json(api):
+                  req = urllib.request.Request(api, headers=headers)
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      return json.load(response)
+              repo = get_json(f"https://api.github.com/repos/{owner}/{name}")
+              branch = repo.get("default_branch", "main")
+              tree = get_json(f"https://api.github.com/repos/{owner}/{name}/git/trees/{branch}?recursive=1")
+              items = tree.get("tree", [])
+              for item in items:
+                  path = item.get("path", "")
+                  base = path.rsplit("/", 1)[-1].lower()
+                  if base in ("license", "license.txt", "license.md", "copying", "notice", "notice.txt"):
+                      report["license_files"].append(path)
+                  if path.lower().endswith(".java") and len(report["java_source_paths"]) < 20000:
+                      report["java_source_paths"].append(path)
+              report["repository"] = repo.get("html_url")
+              report["default_branch"] = branch
+              report["tree_truncated"] = tree.get("truncated", False)
+          else:
+              report["limitations"].append("No public GitHub source URL was available; inspect the source provider manually.")
+          open("source-audit.json", "w").write(json.dumps(report, indent=2))
+          print(json.dumps(report, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-license-java-audit
+          path: |
+            source-project.json
+            source-audit.json
+          if-no-files-found: error
