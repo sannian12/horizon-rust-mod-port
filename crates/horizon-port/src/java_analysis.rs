@@ -183,7 +183,167 @@ fn annotation_invocations(text: &str) -> Vec<(String, String)> {
         if bytes[index] != b'@' { index += 1; continue; }
         let start = index + 1;
         let mut end = start;
-        while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'.' || bytes[end] == b'(node: Node<'_>, source: &'a str) -> &'a str {
+        while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'.' || bytes[end] == 36) { end += 1; }
+        if end == start { index += 1; continue; }
+        let name = text[start..end].to_string();
+        let mut cursor = end;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+        if cursor >= bytes.len() || bytes[cursor] != b'(' {
+            found.push((name, String::new()));
+            index = end;
+            continue;
+        }
+        let args_start = cursor + 1;
+        cursor += 1;
+        let mut depth = 1usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        while cursor < bytes.len() && depth > 0 {
+            let ch = bytes[cursor];
+            if in_string {
+                if escaped { escaped = false; }
+                else if ch == b'\\' { escaped = true; }
+                else if ch == b'"' { in_string = false; }
+            } else if ch == b'"' { in_string = true; }
+            else if ch == b'(' { depth += 1; }
+            else if ch == b')' { depth -= 1; }
+            cursor += 1;
+        }
+        let args_end = cursor.saturating_sub(1);
+        found.push((name, text[args_start..args_end].to_string()));
+        index = end;
+    }
+    found
+}
+
+fn named_string_values(arguments: &str, key: &str) -> Vec<String> {
+    let bytes = arguments.as_bytes();
+    let mut values = Vec::new();
+    let mut index = 0usize;
+    while index + key.len() <= bytes.len() {
+        if bytes[index..].starts_with(key.as_bytes()) {
+            let before_ok = index == 0 || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
+            let after = index + key.len();
+            let after_ok = after == bytes.len() || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+            if before_ok && after_ok {
+                let mut cursor = after;
+                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+                if cursor < bytes.len() && bytes[cursor] == b'=' {
+                    cursor += 1;
+                    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+                    while cursor < bytes.len() && bytes[cursor] != b'"' && bytes[cursor] != b',' && bytes[cursor] != b'}' { cursor += 1; }
+                    while cursor < bytes.len() && bytes[cursor] == b'"' {
+                        cursor += 1;
+                        let start = cursor;
+                        let mut escaped = false;
+                        while cursor < bytes.len() {
+                            if escaped { escaped = false; }
+                            else if bytes[cursor] == b'\\' { escaped = true; }
+                            else if bytes[cursor] == b'"' { break; }
+                            cursor += 1;
+                        }
+                        if cursor <= bytes.len() { values.push(arguments[start..cursor].to_string()); }
+                        if cursor < bytes.len() { cursor += 1; }
+                        while cursor < bytes.len() && (bytes[cursor].is_ascii_whitespace() || bytes[cursor] == b',') { cursor += 1; }
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+    values
+}
+
+fn class_literal_values(arguments: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    for token in arguments.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '$')) {
+        if let Some(class_name) = token.strip_suffix(".class") {
+            if !class_name.is_empty() { values.push(class_name.to_string()); }
+        }
+    }
+    values.sort();
+    values.dedup();
+    values
+}
+
+fn named_value_token(arguments: &str, key: &str) -> Option<String> {
+    arguments.split(|ch: char| ch == ',' || ch == ')').find_map(|part| {
+        let value = part.trim().strip_prefix(key)?.trim().strip_prefix('=')?.trim();
+        if value.is_empty() { None } else { Some(value.trim_matches('"').to_string()) }
+    })
+}
+
+fn first_string_literal(arguments: &str) -> Option<String> {
+    let start = arguments.find('"')? + 1;
+    let rest = &arguments[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+fn numeric_argument(arguments: &str, key: &str) -> Option<i64> {
+    arguments.split(|ch: char| ch == ',' || ch == ')')
+        .find_map(|part| part.trim().strip_prefix(key).and_then(|v| v.trim().strip_prefix('='))?.trim().parse().ok())
+}
+
+fn boolean_argument(arguments: &str, key: &str) -> Option<bool> {
+    arguments.split(|ch: char| ch == ',' || ch == ')')
+        .find_map(|part| part.trim().strip_prefix(key).and_then(|v| v.trim().strip_prefix('='))?.trim().parse().ok())
+}
+
+fn build_mixin_evidence(path: &str, owner: &str, member: &str, raw_modifiers: &str, output: &mut JavaAnalysis) {
+    for (annotation, arguments) in annotation_invocations(raw_modifiers) {
+        let simple = annotation.rsplit('.').next().unwrap_or(&annotation);
+        let lower = simple.to_ascii_lowercase();
+        let is_mixin = lower == "mixin";
+        let is_injector = ["inject", "redirect", "modifyarg", "modifyvariable", "modifyconstant", "modifyexpressionvalue", "modifyreceiver", "modifyreturnvalue", "wrapoperation", "wrapwithcondition", "overwrite", "shadow", "accessor", "invoker"].contains(&lower.as_str());
+        if !is_mixin && !is_injector { continue; }
+        let mut injection_points = Vec::new();
+        let mut at_targets = Vec::new();
+        let mut ordinal = None;
+        let mut shift = None;
+        for (nested_name, nested_args) in annotation_invocations(&arguments) {
+            if nested_name.rsplit('.').next() == Some("At") {
+                let mut points = named_string_values(&nested_args, "value");
+                if points.is_empty() { points.extend(first_string_literal(&nested_args)); }
+                injection_points.extend(points);
+                at_targets.extend(named_string_values(&nested_args, "target"));
+                ordinal = ordinal.or_else(|| numeric_argument(&nested_args, "ordinal"));
+                shift = shift.or_else(|| named_value_token(&nested_args, "shift"));
+            }
+        }
+        let mut target_classes = named_string_values(&arguments, "targets");
+        target_classes.extend(class_literal_values(&arguments));
+        target_classes.sort();
+        target_classes.dedup();
+        if output.mixin_evidence.len() < MAX_DECLARATIONS_TOTAL {
+            output.mixin_evidence.push(MixinEvidence {
+                source_file: path.to_string(),
+                owner: owner.to_string(),
+                member: member.to_string(),
+                annotation: simple.to_string(),
+                raw_arguments: arguments.chars().take(2_000).collect(),
+                target_classes,
+                target_methods: named_string_values(&arguments, "method"),
+                injection_points,
+                at_targets,
+                ordinal,
+                shift,
+                cancellable: boolean_argument(&arguments, "cancellable"),
+            });
+        }
+    }
+}
+
+fn callback_expressions(node: Node<'_>, source: &str, output: &mut Vec<String>) {
+    if matches!(node.kind(), "method_reference" | "lambda_expression") && output.len() < 64 {
+        output.push(node_text(node, source).trim().chars().take(300).collect());
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) { callback_expressions(child, source, output); }
+}
+
+fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
     node.utf8_text(source.as_bytes()).unwrap_or("")
 }
 
