@@ -42,6 +42,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: one-click-port-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   assess-and-scaffold:
     runs-on: ubuntu-latest
@@ -86,6 +90,28 @@ jobs:
               Path("search-results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
               candidates = hits
 
+          # Modrinth relevance is primary; popularity is a deterministic
+          # tie-breaker. Exact game-version and loader compatibility is mandatory.
+          def rank_key(candidate):
+              try:
+                  relevance = float(candidate.get("relevance_score") or 0)
+              except (TypeError, ValueError):
+                  relevance = 0.0
+              return (relevance, int(candidate.get("follows") or 0),
+                      int(candidate.get("downloads") or 0),
+                      str(candidate.get("project_id") or ""))
+
+          candidates = sorted(candidates, key=rank_key, reverse=True)
+          ranking = [{
+              "rank": index + 1,
+              "project_id": item.get("project_id"),
+              "title": item.get("title"),
+              "relevance_score": item.get("relevance_score"),
+              "follows": item.get("follows"),
+              "downloads": item.get("downloads")
+          } for index, item in enumerate(candidates)]
+          Path("candidate-ranking.json").write_text(json.dumps(ranking, indent=2), encoding="utf-8")
+
           params = urllib.parse.urlencode({
               "game_versions": json.dumps([os.environ["MC_VERSION"]], separators=(",", ":")),
               "loaders": json.dumps([os.environ["LOADER"]], separators=(",", ":"))
@@ -93,7 +119,8 @@ jobs:
           selected = None
           selected_candidate = None
           project_id = None
-          for candidate in candidates:
+          selected_rank = None
+          for rank, candidate in enumerate(candidates, start=1):
               candidate_id = candidate["project_id"]
               versions = get_json(f"https://api.modrinth.com/v2/project/{urllib.parse.quote(candidate_id, safe='')}/version?" + params)
               if versions:
@@ -101,6 +128,7 @@ jobs:
                   selected = versions[0]
                   selected_candidate = candidate
                   project_id = candidate_id
+                  selected_rank = rank
                   break
           if selected is None:
               raise SystemExit("No search result has a published version for the selected Minecraft version and loader.")
@@ -114,6 +142,12 @@ jobs:
           project_metadata = get_json("https://api.modrinth.com/v2/project/" + urllib.parse.quote(project_id, safe=""))
           Path("selected-project.json").write_text(json.dumps({
               "project_id": project_id,
+              "candidate_selection": {
+                  "mode": "exact_project_id" if os.environ.get("PROJECT_ID", "").strip() else "ranked_modrinth_search",
+                  "selected_rank": selected_rank,
+                  "ranking": "Modrinth relevance_score, then follows, downloads and project_id",
+                  "candidates_ranked": len(candidates)
+              },
               "project_title": project_metadata.get("title") or selected_candidate.get("title") or selected.get("name") or project_id,
               "project_license": project_metadata.get("license"),
               "source_url": project_metadata.get("source_url"),
@@ -893,7 +927,7 @@ jobs:
           Path("RUST_PORT_PLAN.md").write_text("\n".join(plan_lines), encoding="utf-8")
           PY
           mkdir -p handoff
-          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json RUST_PORT_PLAN.md RUST_PORT_PLAN.json search-results.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl client-runtime-status.json client-dependency-evidence.json handoff/
+          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json RUST_PORT_PLAN.md RUST_PORT_PLAN.json search-results.json candidate-ranking.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl client-runtime-status.json client-dependency-evidence.json handoff/
           cp minecraft-server.log minecraft-client.log handoff/ 2>/dev/null || true
           cp -r "$SCAFFOLD_DIR" handoff/rust-scaffold
           (cd handoff && zip -qr ../rust-port-handoff.zip .)
@@ -908,6 +942,7 @@ jobs:
             RUST_PORT_PLAN.md
             RUST_PORT_PLAN.json
             search-results.json
+            candidate-ranking.json
             static-inspection.json
             bytecode-analysis.json
             source-analysis.json
