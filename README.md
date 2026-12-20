@@ -10,8 +10,11 @@ A Rust-first discovery, analysis and reimplementation toolkit for bringing permi
 - [x] Selected-version download and static JAR inspection workflow.
 - [x] Rust CLI for search and bounded metadata extraction (64 KiB per metadata file; archive entry limit).
 - [x] Rust unit tests for common loader metadata recognition.
-- [x] CI workflow for Rust formatting, tests and build.\n- [x] Official Horizon content-package smoke-test workflow added.
-- [x] Bounded Java AST, method-call evidence, event-hook hints and feature classification.\n- [x] Jade 26.3-fabric source analysis workflow (static-only; result is an Actions artifact).\n- [ ] Compiler-grade cross-file symbol resolution, data-flow and runtime semantics.
+- [x] CI workflow for Rust formatting, tests and build.
+- [x] Official Horizon content-package smoke-test workflow added.
+- [x] Bounded Java AST, method-call evidence, event-hook hints and feature classification.
+- [x] Jade 26.3-fabric source analysis workflow (static-only; result is an Actions artifact).
+- [ ] Compiler-grade cross-file symbol resolution, data-flow and runtime semantics.
 - [ ] Rust code-port scaffolding against a pinned Horizon SDK.
 - [ ] Feature-by-feature reimplementation, runtime tests and final package validation.
 
