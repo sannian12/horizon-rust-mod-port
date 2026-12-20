@@ -12,6 +12,8 @@ const MAX_METADATA_BYTES: u64 = 64 * 1024;
 const MAX_INVENTORY_ITEMS: usize = 20_000;
 const MAX_SOURCE_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_TOTAL_SOURCE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_INTEGRATION_RESOURCE_BYTES: u64 = 1024 * 1024;
+const MAX_INTEGRATION_EVIDENCE_ITEMS: usize = 5_000;
 
 #[derive(Parser)]
 #[command(
@@ -84,6 +86,22 @@ struct MetadataFile {
 }
 
 #[derive(Debug, Serialize)]
+struct IntegrationResourceEvidence {
+    path: String,
+    kind: String,
+    entries: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct RustFeaturePlan {
+    feature: String,
+    evidence_count: usize,
+    rust_module: String,
+    status: String,
+    implementation_note: String,
+}
+
+#[derive(Debug, Serialize)]
 struct Inspection {
     input_file: String,
     archive_entry_count: usize,
@@ -92,6 +110,8 @@ struct Inspection {
     java_source_files: Vec<String>,
     compiled_class_files: Vec<String>,
     java_analysis: JavaAnalysis,
+    integration_resources: Vec<IntegrationResourceEvidence>,
+    rust_feature_plan: Vec<RustFeaturePlan>,
     bundled_license_files: Vec<String>,
     license_status: String,
     porting_warning: String,
@@ -275,6 +295,82 @@ fn is_license_filename(name: &str) -> bool {
         || base.starts_with("notice.")
 }
 
+fn parse_integration_resource(path: &str, content: &str) -> IntegrationResourceEvidence {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".accesswidener") || lower.ends_with(".aw") {
+        let entries = content
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .take(MAX_INTEGRATION_EVIDENCE_ITEMS)
+            .map(str::to_string)
+            .collect();
+        return IntegrationResourceEvidence {
+            path: path.to_string(),
+            kind: "access_widener".to_string(),
+            entries,
+        };
+    }
+
+    let mut entries = Vec::new();
+    if let Ok(value) = serde_json::from_str::<Value>(content) {
+        let package = value
+            .get("package")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        for key in ["mixins", "client", "server"] {
+            if let Some(items) = value.get(key).and_then(Value::as_array) {
+                for item in items.iter().take(MAX_INTEGRATION_EVIDENCE_ITEMS) {
+                    if let Some(name) = item.as_str() {
+                        let qualified = if package.is_empty() || name.contains('.') {
+                            name.to_string()
+                        } else {
+                            format!("{package}.{name}")
+                        };
+                        entries.push(format!("{key}:{qualified}"));
+                    }
+                }
+            }
+        }
+    }
+    IntegrationResourceEvidence {
+        path: path.to_string(),
+        kind: "mixin_config".to_string(),
+        entries,
+    }
+}
+
+fn build_rust_feature_plan(analysis: &JavaAnalysis) -> Vec<RustFeaturePlan> {
+    let mappings = [
+        ("HUD / overlay rendering", "hud.rs", "Reimplement rendering through verified Horizon UI/render APIs; do not copy Minecraft client calls."),
+        ("Block / world inspection", "world.rs", "Map block and world queries to documented Horizon world APIs; validate client/server availability."),
+        ("Entity inspection", "entities.rs", "Map entity reads and lifecycle to supported Horizon entity APIs."),
+        ("Item / inventory inspection", "items.rs", "Map item stacks, slots and inventories only where Horizon exposes equivalent data."),
+        ("Fluid / energy integrations", "integrations.rs", "Review each external capability API and its license before implementing an adapter."),
+        ("Event-driven lifecycle", "lifecycle.rs", "Replace Fabric/Forge callbacks with verified Horizon lifecycle and event hooks."),
+        ("Networking / synchronization", "networking.rs", "Design explicit message schemas and authority checks using verified Horizon networking APIs."),
+        ("Configuration / preferences", "config.rs", "Define portable configuration schema and persistence without assuming Java config libraries."),
+        ("Mixin / bytecode injection", "compatibility_hooks.rs", "Manually redesign each injection as a supported extension point; no automatic Mixin translation."),
+        ("Registry / extension API", "registries.rs", "Map registries and provider APIs only after confirming Horizon extension points."),
+        ("Server-side data access", "server.rs", "Keep server-authoritative logic separate and verify server API availability."),
+        ("Commands / permissions", "commands.rs", "Recreate commands and permission checks using the documented Horizon command model."),
+    ];
+    mappings
+        .iter()
+        .filter_map(|(feature, module, note)| {
+            analysis.feature_evidence.iter().find(|item| item.feature == *feature).map(|item| {
+                RustFeaturePlan {
+                    feature: (*feature).to_string(),
+                    evidence_count: item.evidence_count,
+                    rust_module: (*module).to_string(),
+                    status: "analysis_only_requires_manual_api_mapping".to_string(),
+                    implementation_note: (*note).to_string(),
+                }
+            })
+        })
+        .collect()
+}
+
 fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
     let file = File::open(&jar).with_context(|| format!("open {}", jar.display()))?;
     let mut archive =
@@ -293,6 +389,7 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
     let mut java_source_files = Vec::new();
     let mut compiled_class_files = Vec::new();
     let mut java_analysis = JavaAnalysis::default();
+    let mut integration_resources = Vec::new();
     let mut total_source_bytes = 0usize;
     let mut bundled_license_files = Vec::new();
 
@@ -333,6 +430,24 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
             bundled_license_files.push(name.clone());
         }
 
+        if (lower.ends_with(".mixins.json")
+            || lower.ends_with(".accesswidener")
+            || lower.ends_with(".aw"))
+            && entry.size() <= MAX_INTEGRATION_RESOURCE_BYTES
+            && integration_resources.len() < MAX_INTEGRATION_EVIDENCE_ITEMS
+        {
+            let mut bytes = Vec::with_capacity(entry.size() as usize);
+            entry
+                .by_ref()
+                .take(MAX_INTEGRATION_RESOURCE_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .with_context(|| format!("read integration resource {name}"))?;
+            if bytes.len() as u64 <= MAX_INTEGRATION_RESOURCE_BYTES {
+                let content = String::from_utf8_lossy(&bytes);
+                integration_resources.push(parse_integration_resource(&name, &content));
+            }
+        }
+
         if is_mod_metadata(&name) {
             let mut bytes = Vec::with_capacity(entry.size().min(MAX_METADATA_BYTES) as usize);
             entry
@@ -359,13 +474,14 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
     resolve_project_calls(&mut java_analysis);
     java_analysis.limitations = vec![
         "Tree-sitter parses syntax; it does not perform Java compiler type checking.".into(),
-        "Call targets are resolved only for unique same-file matches or unique project class-name/qualified receivers; overloads, import-aware type checking, type inference, and dynamic dispatch remain unresolved.".into(),
+        "Call targets use same-file and explicit/wildcard import or same-package evidence plus argument-count matching; parameter types, generic inference, inheritance, and dynamic dispatch are not type-checked.".into(),
         "Event and feature classifications are heuristic evidence and require manual review.".into(),
-        "External Minecraft/Fabric APIs, Mixin targets, reflection, and runtime lifecycle semantics are not fully resolved.".into(),
+        "Mixin annotations/configs and Access Widener entries are inventory evidence only; target remapping, injection-point validation, reflection, and runtime lifecycle semantics are not resolved.".into(),
     ];
 
     let has_license = metadata.iter().any(|item| !item.license_hints.is_empty())
         || !bundled_license_files.is_empty();
+    let rust_feature_plan = build_rust_feature_plan(&java_analysis);
     let report = Inspection {
         input_file: jar.display().to_string(),
         archive_entry_count: entries.len(),
@@ -374,6 +490,8 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
         java_source_files,
         compiled_class_files,
         java_analysis,
+        integration_resources,
+        rust_feature_plan,
         bundled_license_files,
         license_status: if has_license {
             "license-related metadata or bundled license filename found; inspect the full license text and source repository".into()
@@ -381,7 +499,7 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
             "no license declaration found in recognized metadata or common bundled license filenames; do not assume permission to port".into()
         },
         porting_warning: "This is a static archive inventory, not a complete source, dependency, or legal audit. Inspect the original source repository and transitive dependencies before porting.".into(),
-        note: "Java bytecode and build scripts were not executed. Java source is parsed with Tree-sitter under per-file and total size limits. Call edges and feature labels are static heuristics, not compiler-grade symbol resolution or runtime proof. This report is not a Rust port or a validated .hmod package.".into(),
+        note: "Java bytecode and build scripts were not executed. Java source is parsed with Tree-sitter under per-file and total size limits. Integration resources and Rust feature mappings are evidence-led planning aids, not compiler-grade symbol resolution, runtime proof, or an implemented port. This report is not a validated .hmod package.".into(),
     };
     write_json(&report, output)
 }
