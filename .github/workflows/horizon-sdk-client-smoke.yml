@@ -199,14 +199,20 @@ jobs:
           download(index_meta["url"], index_file, index_meta.get("sha1"), 32 * 1024 * 1024)
           index = json.loads(index_file.read_text(encoding="utf-8"))
           asset_jobs = []
-          for item in index.get("objects", {}).values():
+          asset_objects = list(index.get("objects", {}).values())
+          for item in asset_objects:
               digest = item["hash"]
               destination = assets / "objects" / digest[:2] / digest
               asset_jobs.append((f"https://resources.download.minecraft.net/{digest[:2]}/{digest}", destination, digest))
 
-          jobs = library_jobs + asset_jobs
           if len(asset_jobs) > 100000 or len(library_jobs) > 10000:
               raise SystemExit("Minecraft metadata exceeds the expected resource inventory bounds.")
+          total_expected = sum(int(item.get("size", 0)) for item in asset_objects)
+          total_expected += sum(int(library.get("downloads", {}).get("artifact", {}).get("size", 0)) for library in version.get("libraries", []))
+          if total_expected > 2 * 1024 * 1024 * 1024:
+              raise SystemExit("Minecraft client resources exceed the 2 GiB aggregate download limit.")
+          jobs_by_path = {str(destination): (url, destination, sha1) for url, destination, sha1 in library_jobs + asset_jobs}
+          jobs = list(jobs_by_path.values())
           with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
               futures = [pool.submit(download, url, dest, sha1, 256 * 1024 * 1024) for url, dest, sha1 in jobs]
               for future in concurrent.futures.as_completed(futures):
