@@ -1,0 +1,53 @@
+name: Inspect selected mod
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_id:
+        description: Exact Modrinth project ID from search results
+        required: true
+        type: string
+      version_id:
+        description: Exact Modrinth version ID selected by the user
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve version and download JAR
+        env:
+          PROJECT_ID: ${{ inputs.project_id }}
+          VERSION_ID: ${{ inputs.version_id }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error "https://api.modrinth.com/v2/version/${VERSION_ID}" -o version.json
+          python3 - <<'PY'
+          import json, os, sys
+          data = json.load(open("version.json", encoding="utf-8"))
+          if data.get("project_id") != os.environ["PROJECT_ID"]:
+              sys.exit("Version does not belong to supplied project ID")
+          files = [f for f in data.get("files", []) if f.get("primary")] or data.get("files", [])
+          if not files:
+              sys.exit("No downloadable files found")
+          open("download-url.txt", "w").write(files[0]["url"])
+          open("artifact-name.txt", "w").write(files[0].get("filename", "selected-mod.jar"))
+          PY
+          curl --fail --location --silent --show-error "$(cat download-url.txt)" -o "$(cat artifact-name.txt)"
+          echo "JAR_PATH=$(cat artifact-name.txt)" >> "$GITHUB_ENV"
+      - name: Static archive inspection
+        run: cargo run --release -p horizon-port -- inspect --jar "$JAR_PATH" --output port-inspection.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selected-mod-inspection
+          path: |
+            port-inspection.json
+            version.json
+            ${{ env.JAR_PATH }}
+          if-no-files-found: error
