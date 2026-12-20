@@ -32,6 +32,11 @@ on:
         options:
           - native
           - wasm
+      accept_minecraft_eula:
+        description: I agree to the Minecraft EULA for this temporary headless test server
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -134,6 +139,169 @@ jobs:
       - name: Run bounded static inspection
         run: cargo run --release -p horizon-port -- inspect --jar source-mod.jar --output static-inspection.json
 
+      - uses: actions/setup-java@v4
+        if: inputs.loader == 'fabric'
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Build Java runtime trace agent
+        if: inputs.loader == 'fabric'
+        working-directory: tools/java-trace-agent
+        run: mvn --batch-mode --no-transfer-progress package
+
+      - name: Resolve Minecraft Java and Fabric server versions
+        id: mc-runtime
+        if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
+        env:
+          MC_VERSION: \${{ inputs.minecraft_version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+          def get(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "horizon-rust-mod-port/0.6"})
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  return json.load(response)
+          version = os.environ["MC_VERSION"]
+          manifest = get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
+          item = next((v for v in manifest["versions"] if v["id"] == version), None)
+          if item is None:
+              raise SystemExit("Minecraft version was not found in the official Mojang version manifest.")
+          details = get(item["url"])
+          java_major = str(details.get("javaVersion", {}).get("majorVersion", 21))
+          loaders = get(f"https://meta.fabricmc.net/v2/versions/loader/{version}")
+          loader = next((v for v in loaders if v.get("loader", {}).get("stable")), None)
+          if loader is None:
+              raise SystemExit("No stable Fabric loader is published for this Minecraft version.")
+          installers = get("https://meta.fabricmc.net/v2/versions/installer")
+          installer = next((v for v in installers if v.get("stable")), None)
+          if installer is None:
+              raise SystemExit("No stable Fabric installer is available.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"java_major={java_major}\n")
+              out.write(f"loader_version={loader['loader']['version']}\n")
+              out.write(f"installer_version={installer['version']}\n")
+          PY
+
+      - uses: actions/setup-java@v4
+        if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
+        with:
+          distribution: temurin
+          java-version: \${{ steps.mc-runtime.outputs.java_major }}
+
+      - name: Provision isolated headless Fabric server
+        if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
+        env:
+          MC_VERSION: \${{ inputs.minecraft_version }}
+          LOADER_VERSION: \${{ steps.mc-runtime.outputs.loader_version }}
+          INSTALLER_VERSION: \${{ steps.mc-runtime.outputs.installer_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p mc-server
+          curl --fail --location --retry 3 "https://maven.fabricmc.net/net/fabricmc/fabric-installer/\${INSTALLER_VERSION}/fabric-installer-\${INSTALLER_VERSION}.jar" -o fabric-installer.jar
+          java -jar fabric-installer.jar server -mcversion "\${MC_VERSION}" -loader "\${LOADER_VERSION}" -downloadMinecraft -dir mc-server
+          mkdir -p mc-server/mods
+          cp source-mod.jar mc-server/mods/source-mod.jar
+          cp tools/java-trace-agent/target/java-trace-agent.jar mc-server/java-trace-agent.jar
+          printf 'eula=true\n' > mc-server/eula.txt
+          cat > mc-server/server.properties <<'PROPS'
+          online-mode=false
+          server-port=25565
+          max-tick-time=60000
+          view-distance=2
+          simulation-distance=2
+          spawn-protection=0
+          PROPS
+          python3 - <<'PY'
+          import json, zipfile
+          from pathlib import Path
+          jar = zipfile.ZipFile("source-mod.jar")
+          prefixes = set()
+          for name in jar.namelist():
+              if not name.endswith(".json") or name.startswith("META-INF/"):
+                  continue
+              try:
+                  data = json.loads(jar.read(name))
+              except Exception:
+                  continue
+              def walk(value):
+                  if isinstance(value, dict):
+                      for child in value.values(): walk(child)
+                  elif isinstance(value, list):
+                      for child in value: walk(child)
+                  elif isinstance(value, str):
+                      candidate = value.replace(".", "/")
+                      if "/" in candidate and not candidate.endswith(".json") and not candidate.startswith(("http:", "https:")):
+                          parts = candidate.split("/")
+                          if len(parts) >= 3 and all(part.replace("_", "").isalnum() for part in parts[:2]):
+                              prefixes.add("/".join(parts[:2]) + "/")
+              walk(data)
+          if not prefixes:
+              for name in jar.namelist():
+                  if name.endswith(".class") and not name.startswith(("META-INF/", "net/minecraft/", "net/fabricmc/")):
+                      parts = name.split("/")
+                      if len(parts) >= 3: prefixes.add("/".join(parts[:2]) + "/")
+          prefixes = sorted(prefixes)[:128]
+          Path("mc-server/include-prefixes.txt").write_text(",".join(prefixes), encoding="utf-8")
+          print("Instrumentation package prefixes:", prefixes)
+          if not prefixes:
+              Path("runtime-trace-status.json").write_text('{"status":"not_instrumented","reason":"no_mod_package_prefixes_detected"}', encoding="utf-8")
+          PY
+
+      - name: Run mod in network-isolated headless server and capture traces
+        if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
+        env:
+          JAVA_MAJOR: \${{ steps.mc-runtime.outputs.java_major }}
+        run: |
+          set -euo pipefail
+          if [ ! -s mc-server/include-prefixes.txt ]; then exit 0; fi
+          docker pull "eclipse-temurin:\${JAVA_MAJOR}-jre"
+          chmod -R a+rwX mc-server
+          INCLUDES="$(cat mc-server/include-prefixes.txt)"
+          set +e
+          timeout 180s docker run --rm --network none --read-only \\
+            --tmpfs /tmp:rw,nosuid,nodev,size=1g \\
+            --mount "type=bind,src=$PWD/mc-server,dst=/work" --workdir /work \\
+            --memory=6g --cpus=2 --pids-limit=512 --cap-drop=ALL \\
+            --security-opt=no-new-privileges --user 1001:1001 \\
+            "eclipse-temurin:\${JAVA_MAJOR}-jre" \\
+            java -Xms1G -Xmx4G \\
+            "-javaagent:/work/java-trace-agent.jar=out=/work/runtime-trace.jsonl;include=\${INCLUDES}" \\
+            -jar fabric-server-launch.jar nogui
+          EXIT_CODE=$?
+          set -e
+          if grep -q "Done (" mc-server/logs/latest.log 2>/dev/null; then
+            TRACE_COUNT="$(wc -l < mc-server/runtime-trace.jsonl 2>/dev/null || echo 0)"
+            printf '{"status":"server_started","trace_events":%s,"process_exit_code":%s,"coverage":"dedicated_server_startup_and_idle_only"}\n' "$TRACE_COUNT" "$EXIT_CODE" > runtime-trace-status.json
+          else
+            printf '{"status":"server_failed_before_ready","process_exit_code":%s,"coverage":"none_or_partial"}\n' "$EXIT_CODE" > runtime-trace-status.json
+          fi
+          cp mc-server/logs/latest.log minecraft-server.log 2>/dev/null || true
+          cp mc-server/runtime-trace.jsonl runtime-trace.jsonl 2>/dev/null || :
+          test -f runtime-trace.jsonl || : > runtime-trace.jsonl
+
+      - name: Record why runtime tracing was skipped
+        if: inputs.loader != 'fabric' || !inputs.accept_minecraft_eula
+        env:
+          LOADER: \${{ inputs.loader }}
+          ACCEPTED_EULA: \${{ inputs.accept_minecraft_eula }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          if os.environ["LOADER"] != "fabric":
+              reason = "headless_runtime_adapter_currently_supports_fabric_only"
+          elif os.environ["ACCEPTED_EULA"] != "true":
+              reason = "minecraft_eula_not_accepted_by_workflow_initiator"
+          else:
+              reason = "not_run"
+          with open("runtime-trace-status.json", "w", encoding="utf-8") as f:
+              json.dump({"status":"skipped","reason":reason}, f, indent=2)
+          open("runtime-trace.jsonl", "w", encoding="utf-8").close()
+          PY
+
+
       - name: Generate official Horizon Rust scaffold
         env:
           PROJECT_ID: ${{ inputs.project_id }}
@@ -167,6 +335,9 @@ jobs:
           metadata = inspection.get("metadata", [])
           license_hints = [hint for item in metadata for hint in item.get("license_hints", [])]
           dependencies = [hint for item in metadata for hint in item.get("dependency_hints", [])]
+          trace_status = json.loads(Path("runtime-trace-status.json").read_text(encoding="utf-8")) if Path("runtime-trace-status.json").exists() else {"status":"not_run"}
+          trace_events = sum(1 for _ in Path("runtime-trace.jsonl").open(encoding="utf-8")) if Path("runtime-trace.jsonl").exists() else 0
+          trace_label = str(trace_status.get("status"))
           report = {
             "project": selected,
             "target": {"minecraft_version": os.environ["MC_VERSION"], "source_loader": os.environ["LOADER"], "horizon_template": os.environ["RUST_TARGET"]},
@@ -179,19 +350,20 @@ jobs:
               "dependency_hints": dependencies,
               "license_gate": "manual_review_required",
               "portability": "not_yet_determined",
-              "dynamic_analysis": "not_performed",
+              "dynamic_analysis": trace_status,
+              "runtime_trace_events": trace_events,
               "rust_reimplementation": "scaffold_only",
               "importable_hmod": False
             },
             "required_next_steps": [
               "Review the complete source license, notices, attribution and every bundled/transitive dependency before creating a derivative or redistributing it.",
               "Inspect the full source repository and resolve external APIs, Mixin targets, reflection, native libraries and build-time code generation.",
-              "Run the original mod in a disposable, network-restricted Minecraft test instance and collect representative runtime traces; traces cover executed paths only and cannot prove all possible behavior.",
+              "Extend runtime coverage with client-side gameplay, real player interactions, rendering and network scenarios; current headless server traces cover only startup and idle paths.",
               "Map every feature to a documented API in the exact Horizon SDK pinned by the generated scaffold.",
               "Implement and test each feature in Rust, then run the official Horizon check/build and target-game verification."
             ],
             "limitations": [
-              "This workflow does not execute downloaded Java bytecode or build scripts.",
+              "Downloaded Java bytecode is executed only in a disposable Docker container with no network, no Linux capabilities, bounded memory/CPU and no repository write token; build scripts are not executed.",
               "Static metadata and AST evidence are heuristics, not proof of portability or complete semantics.",
               "The generated Rust project is an official scaffold, not an automatic Java-to-Rust translation.",
               "No .hmod is emitted until a real feature implementation passes the official package checks."
@@ -208,7 +380,7 @@ jobs:
             f"- Compiled class files: {len(inspection.get('compiled_class_files', []))}",
             "- License gate: MANUAL REVIEW REQUIRED",
             "- Portability: NOT YET DETERMINED",
-            "- Dynamic analysis: NOT PERFORMED",
+            f"- Dynamic analysis: {trace_label} ({trace_events} trace events)",
             "- Rust output: OFFICIAL SCAFFOLD ONLY",
             "- Importable .hmod: NO",
             "",
@@ -222,7 +394,8 @@ jobs:
           Path("PORT_ASSESSMENT.md").write_text("\n".join(lines), encoding="utf-8")
           PY
           mkdir -p handoff
-          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json static-inspection.json selected-project.json handoff/
+          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json static-inspection.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
+          cp minecraft-server.log handoff/ 2>/dev/null || true
           cp -r "$SCAFFOLD_DIR" handoff/rust-scaffold
           (cd handoff && zip -qr ../rust-port-handoff.zip .)
 
@@ -235,5 +408,8 @@ jobs:
             PORT_ASSESSMENT.json
             static-inspection.json
             selected-project.json
+            runtime-trace-status.json
+            runtime-trace.jsonl
+            minecraft-server.log
           if-no-files-found: error
           retention-days: 30
