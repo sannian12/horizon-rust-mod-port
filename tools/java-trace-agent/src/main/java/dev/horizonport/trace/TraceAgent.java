@@ -40,7 +40,13 @@ public final class TraceAgent {
             if (className == null || ignored.stream().anyMatch(className::startsWith)) return null;
             try {
                 ClassReader reader = new ClassReader(classfileBuffer);
-                ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+                ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS) {
+                    @Override
+                    protected String getCommonSuperClass(String left, String right) {
+                        try { return super.getCommonSuperClass(left, right); }
+                        catch (Throwable ignored) { return "java/lang/Object"; }
+                    }
+                };
                 ClassVisitor visitor = new ClassVisitor(Opcodes.ASM9, writer) {
                     @Override
                     public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
