@@ -42,10 +42,6 @@ jobs:
           cargo horizon-mod new horizon-client-api-probe --template native --horizon "$HORIZON_BUILD"
           cat > horizon-client-api-probe/src/lib.rs <<'RS'
           use mod_api::{self, ClientHost, GuiRenderPostEvent, Hooks};
-          use std::sync::atomic::{AtomicBool, Ordering};
-
-          static HOOK_RECORDED: AtomicBool = AtomicBool::new(false);
-
           #[derive(Default)]
           struct Probe;
 
@@ -66,11 +62,6 @@ jobs:
                       true,
                   );
 
-                  if !HOOK_RECORDED.swap(true, Ordering::Relaxed) {
-                      if let Some(path) = std::env::var_os("HORIZON_PROBE_MARKER") {
-                          let _ = std::fs::write(path, "gui_render_post fired\n");
-                      }
-                  }
               }
           }
           RS
