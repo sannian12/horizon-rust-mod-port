@@ -4,7 +4,11 @@
 
 For a Fabric source mod, the one-click assessment can provision a temporary dedicated server using the exact Minecraft version metadata from Mojang and a stable Fabric loader. The workflow requires an explicit boolean acknowledgement of the Minecraft EULA before it creates the server and writes the EULA acceptance file.
 
-The selected mod JAR is copied into the temporary server's mods directory. A Java instrumentation agent built from `tools/java-trace-agent` instruments methods in package prefixes inferred from the selected JAR's metadata and class inventory. It emits bounded JSONL events for selected class-transform attempts and method entry, normal exit and thrown exceptions. A class-transform event means the JVM transformer was asked to transform that class; it is not proof that class initialization or a method execution completed. Event records include class, method, JVM descriptor and thread name; they deliberately omit argument and return-value contents.
+The selected mod JAR is copied into the temporary server's mods directory. A Java instrumentation agent built from `tools/java-trace-agent` instruments methods in package prefixes inferred from the selected JAR's metadata and class inventory. It emits bounded JSONL events for selected class-transform attempts and method entry, normal exit and thrown exceptions. A separate optional client stage uses HeadlessMC and the version-matched MC-Runtime-Test mod to boot a client and load a test world. It resolves direct required Modrinth dependencies with checksum verification, but it does not yet replay Jade-specific player actions or verify HUD parity. A class-transform event means the JVM transformer was asked to transform that class; it is not proof that class initialization or a method execution completed. Event records include class, method, JVM descriptor and thread name; they deliberately omit argument and return-value contents.
+
+## Optional client boot/world-load smoke test
+
+For supported Fabric, Forge and NeoForge releases, the one-click workflow resolves the official Mojang Java major version, downloads the pinned HeadlessMC launcher and matching `mc-runtime-test-mod` release, verifies their GitHub SHA-256 asset digests, and installs the selected loader/version before executing the mod. It provisions direct required Modrinth dependencies only, with their Modrinth checksums; unresolved, transitive and non-Modrinth dependencies are reported for manual review. The client is then launched inside a separate Docker container with `--network none`, read-only container root, bounded resources, dropped Linux capabilities, no secrets and only disposable game directories mounted. The container uses Xvfb and Mesa software rendering. This is a boot/world-load check, not a feature-specific test. It does not prove Jade HUD, keybind, entity overlay or interaction behavior. The client stage is gated by the workflow initiator's explicit Minecraft EULA acknowledgement. Quilt currently has no client adapter in this workflow.
 
 ## Isolation boundary
 
@@ -15,7 +19,7 @@ The server process runs in a Docker container with:
 - bounded memory, CPU and process count;
 - no repository write token or user secrets mounted into the container.
 
-The host runner downloads Minecraft/Fabric components and the container image before the isolated execution. The Java agent and server run only after provisioning. Treat the trace and server logs as untrusted output.
+The host runner downloads Minecraft/Fabric components, client dependencies and container images before isolated execution. The Java agent and server/client processes run only after provisioning. Treat the trace and server logs as untrusted output.
 
 ## Static bytecode inventory
 
@@ -26,7 +30,7 @@ The nested-JAR walk is an inventory aid, not a full dependency resolver: it does
 ## Coverage limitations
 
 This is a first-pass server-side runtime trace, not a complete execution proof:
-- A dedicated server does not load client-only HUD, screen, keybind or rendering code.
+- A dedicated server does not load client-only HUD, screen, keybind or rendering code. The optional client smoke test loads a real client and test world but does not yet drive feature-specific player actions.
 - No real player joins, so player interaction, inventory, combat and client/server synchronization paths are not exercised.
 - A server-incompatible or client-only mod may fail during startup; the report records this rather than claiming success.
 - Idle startup only reaches the code paths naturally invoked during initialization and the short server lifetime.
@@ -34,7 +38,7 @@ This is a first-pass server-side runtime trace, not a complete execution proof:
 - Method traces identify executed methods; they do not capture local variable values, method arguments, return values, full object state or semantic intent.
 - A lack of trace events is not proof that a feature is absent.
 
-For full coverage, a later client harness must provision a matching Fabric client under a virtual display (for example Xvfb plus Mesa software rendering), drive deterministic player actions, and compare screenshots/state/network observations. Client-only testing must remain a separate capability from this server adapter. Before implementing it, verify the exact Minecraft version's official client artifact and Java runtime requirements, Fabric client bootstrap, offline test-account/session behavior, resource-pack loading, and whether the mod's required APIs work under software rendering. Do not treat an Xvfb window appearing as a successful game test; require a known world-ready signal and a deterministic action/replay fixture. Keep client execution opt-in and isolated, and do not place account tokens or credentials in the runner.
+Feature-complete client testing still requires deterministic player-action replay, explicit assertions for HUD/rendering/keybind/network behavior, and screenshots or state comparisons. The current client smoke harness only checks that the test client reaches its world shutdown marker. Do not treat a window appearing or a successful process exit alone as feature parity.
 
 ## Interpretation and porting gates
 
