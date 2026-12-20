@@ -22,7 +22,7 @@ A Rust-first discovery, analysis and reimplementation toolkit for bringing permi
 
 Horizon uses `.hmod` packages for content, native Rust and WebAssembly mods. Java Forge/Fabric/NeoForge JARs do not run directly on Horizon. Assets and declarative data may be reusable; Java behavior must be reimplemented using the Horizon Rust API.
 
-See [docs/HORIZON_TARGET.md](docs/HORIZON_TARGET.md) for the verified package workflow, [docs/PORTING_WORKFLOW.md](docs/PORTING_WORKFLOW.md) for the staged process, and [docs/JAVA_AST_ANALYSIS.md](docs/JAVA_AST_ANALYSIS.md) for AST analysis details.
+See [docs/HORIZON_TARGET.md](docs/HORIZON_TARGET.md) for the verified package workflow, [docs/PORTING_WORKFLOW.md](docs/PORTING_WORKFLOW.md) for the staged process, and [docs/JAVA_AST_ANALYSIS.md](docs/JAVA_AST_ANALYSIS.md) for AST analysis details. See [docs/JAVA_RUNTIME_TRACE.md](docs/JAVA_RUNTIME_TRACE.md) for the headless runtime tracing design and its coverage boundaries.
 
 ## Repository layout
 
