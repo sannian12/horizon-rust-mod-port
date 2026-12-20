@@ -36,9 +36,12 @@ jobs:
           grep -q '"event":"enter"' target/fixture-trace.jsonl
           grep -q '"class":"dev/horizonport/fixture/TraceFixture"' target/fixture-trace.jsonl
           echo "Captured $(wc -l < target/fixture-trace.jsonl) trace events"
+          jar --create --file target/fixture.jar -C target/fixture-classes .
+          java -cp target/java-trace-agent.jar dev.horizonport.trace.BytecodeInspector target/fixture.jar target/fixture-bytecode.json
+          grep -q '"target_method": "helper"' target/fixture-bytecode.json
       - uses: actions/upload-artifact@v4
         with:
           name: java-runtime-trace-agent-smoke
-          path: tools/java-trace-agent/target/fixture-trace.jsonl
+          path: |\n            tools/java-trace-agent/target/fixture-trace.jsonl\n            tools/java-trace-agent/target/fixture-bytecode.json
           if-no-files-found: error
           retention-days: 14
