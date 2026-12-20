@@ -36,7 +36,11 @@ public final class TraceAgent {
     }
 
     private static final class ModTransformer implements ClassFileTransformer {
-        private final Set<String> includes;\n\n        private ModTransformer(Set<String> includes) { this.includes = includes; }\n\n        private final Set<String> ignored = Set.of(
+        private final Set<String> includes;
+
+        private ModTransformer(Set<String> includes) { this.includes = includes; }
+
+        private final Set<String> ignored = Set.of(
             "java/", "javax/", "jdk/", "sun/", "com/sun/",
             "org/objectweb/asm/", "dev/horizonport/trace/",
             "net/minecraft/", "net/fabricmc/", "net/neoforged/",
@@ -51,7 +55,8 @@ public final class TraceAgent {
             ProtectionDomain protectionDomain,
             byte[] classfileBuffer
         ) {
-            if (className == null || ignored.stream().anyMatch(className::startsWith)) return null;\n            if (!includes.isEmpty() && includes.stream().noneMatch(className::startsWith)) return null;
+            if (className == null || ignored.stream().anyMatch(className::startsWith)) return null;
+            if (!includes.isEmpty() && includes.stream().noneMatch(className::startsWith)) return null;
             try {
                 ClassReader reader = new ClassReader(classfileBuffer);
                 ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS) {
