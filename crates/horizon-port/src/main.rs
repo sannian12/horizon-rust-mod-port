@@ -301,7 +301,9 @@ fn parse_integration_resource(path: &str, content: &str) -> IntegrationResourceE
         let entries = content
             .lines()
             .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with("accessWidener "))
+            .filter(|line| {
+                !line.is_empty() && !line.starts_with('#') && !line.starts_with("accessWidener ")
+            })
             .take(MAX_INTEGRATION_EVIDENCE_ITEMS)
             .map(str::to_string)
             .collect();
