@@ -54,6 +54,7 @@ pub struct ControlFlowSummary {
 #[derive(Debug, Serialize)]
 pub struct ClassInfo {
     pub source_file: String,
+    pub package_name: String,
     pub qualified_name: String,
     pub kind: String,
     pub line: usize,
@@ -212,6 +213,7 @@ fn walk_ast(
     node: Node<'_>,
     source: &str,
     path: &str,
+    package_name: &str,
     owner: &str,
     method: &str,
     output: &mut JavaAnalysis,
@@ -232,13 +234,14 @@ fn walk_ast(
     ) {
         if let Some(name) = field_text(node, "name", source) {
             let qualified = if owner.is_empty() {
-                name.to_string()
+                if package_name.is_empty() { name.to_string() } else { format!("{package_name}.{name}") }
             } else {
                 format!("{}${}", owner, name)
             };
             if output.classes.len() < MAX_DECLARATIONS_TOTAL {
                 output.classes.push(ClassInfo {
                     source_file: path.to_string(),
+                    package_name: package_name.to_string(),
                     qualified_name: qualified.clone(),
                     kind: kind.trim_end_matches("_declaration").to_string(),
                     line: node.start_position().row + 1,
@@ -331,7 +334,7 @@ fn walk_ast(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_ast(child, source, path, &next_owner, &next_method, output);
+        walk_ast(child, source, path, package_name, &next_owner, &next_method, output);
     }
 }
 
@@ -384,12 +387,236 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
             continue;
         }
         let mut classes = output.classes.iter().filter(|class| {
-            class
-                .qualified_name
-                .rsplit_once(char::from(36))
-                .map(|(_, name)| name)
-                .unwrap_or(&class.qualified_name)
-                == simple_name
+            let normalized_name = class.qualified_name.replace('
+        let Some(class) = classes.next() else {
+            continue;
+        };
+        if classes.next().is_some() {
+            continue;
+        }
+        let owner = class.qualified_name.clone();
+        let mut methods = output
+            .methods
+            .iter()
+            .filter(|method| method.owner == owner && method.name == edge.callee_name);
+        if let Some(method) = methods.next() {
+            if methods.next().is_none() {
+                edge.resolved_target = Some(format!("{}#{}", method.owner, method.name));
+                edge.resolution =
+                    "unique project class receiver and method-name match; no type/overload analysis"
+                        .to_string();
+            }
+        }
+    }
+}
+
+fn feature_patterns() -> &'static [(&'static str, &'static [&'static str])] {
+    &[
+        (
+            "HUD / overlay rendering",
+            &[
+                "render",
+                "overlay",
+                "hud",
+                "tooltip",
+                "screen",
+                "drawcontext",
+            ],
+        ),
+        (
+            "Block / world inspection",
+            &[
+                "blockstate",
+                "blockentity",
+                "level",
+                "world",
+                "blockpos",
+                "raycast",
+            ],
+        ),
+        (
+            "Entity inspection",
+            &["entity", "livingentity", "player", "mob", "attributes"],
+        ),
+        (
+            "Item / inventory inspection",
+            &["itemstack", "inventory", "container", "slot", "itemhandler"],
+        ),
+        (
+            "Fluid / energy integrations",
+            &["fluid", "energy", "capability", "storag"],
+        ),
+        (
+            "Event-driven lifecycle",
+            &["event", "callback", "listener", "register", "subscribe"],
+        ),
+        (
+            "Networking / synchronization",
+            &["packet", "payload", "network", "channel", "sync", "codec"],
+        ),
+        (
+            "Configuration / preferences",
+            &["config", "option", "setting", "keybinding"],
+        ),
+        (
+            "Mixin / bytecode injection",
+            &["mixin", "inject", "redirect", "modifyarg", "wrapoperation"],
+        ),
+        (
+            "Registry / extension API",
+            &["registry", "plugin", "provider", "extension", "register"],
+        ),
+        (
+            "Server-side data access",
+            &["serverlevel", "serverplayer", "serverside"],
+        ),
+        (
+            "Commands / permissions",
+            &["command", "permission", "argument", "dispatcher"],
+        ),
+    ]
+}
+
+fn collect_feature_evidence(path: &str, source: &str, output: &mut JavaAnalysis) {
+    let mut counts: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
+    for (feature, patterns) in feature_patterns() {
+        for (line_index, line) in source.lines().enumerate() {
+            let lower = line.to_ascii_lowercase();
+            if patterns.iter().any(|pattern| lower.contains(pattern)) {
+                let entry = counts.entry(feature).or_insert((0, Vec::new()));
+                entry.0 += 1;
+                if entry.1.len() < 3 {
+                    entry
+                        .1
+                        .push(format!("{path}:{}: {}", line_index + 1, line.trim()));
+                }
+            }
+        }
+    }
+    for (feature, (evidence_count, examples)) in counts {
+        if output.feature_evidence.len() >= MAX_FEATURE_EVIDENCE {
+            break;
+        }
+        output.feature_evidence.push(FeatureEvidence {
+            feature: feature.to_string(),
+            evidence_count,
+            examples,
+        });
+    }
+}
+
+pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) {
+    let mut parser = Parser::new();
+    if parser
+        .set_language(&tree_sitter_java::LANGUAGE.into())
+        .is_err()
+    {
+        output.syntax_error_files += 1;
+        if output.syntax_error_paths.len() < 2_000 {
+            output.syntax_error_paths.push(path.to_string());
+        }
+        return;
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        output.syntax_error_files += 1;
+        if output.syntax_error_paths.len() < 2_000 {
+            output.syntax_error_paths.push(path.to_string());
+        }
+        return;
+    };
+    if tree.root_node().has_error() {
+        output.syntax_error_files += 1;
+        if output.syntax_error_paths.len() < 2_000 {
+            output.syntax_error_paths.push(path.to_string());
+        }
+        if let Some(error) = first_syntax_error(tree.root_node()) {
+            record_syntax_error(path, source, error, output);
+        }
+    }
+    output.parsed_source_files += 1;
+
+    let package_name = {
+        let root = tree.root_node();
+        let mut cursor = root.walk();
+        root.children(&mut cursor)
+            .find(|child| child.kind() == "package_declaration")
+            .map(|node| node_text(node, source).trim().strip_prefix("package").unwrap_or(node_text(node, source).trim()).trim().trim_end_matches(';').trim().to_string())
+            .unwrap_or_default()
+    };
+
+    let method_start = output.methods.len();
+    let call_start = output.call_edges.len();
+    walk_ast(tree.root_node(), source, path, &package_name, "", "", output);
+    resolve_same_file_calls(output, method_start, call_start);
+    collect_feature_evidence(path, source, output);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{analyze_java_source, JavaAnalysis};
+
+    #[test]
+    fn extracts_java_ast_declarations_and_calls() {
+        let source = r#"
+            package example;
+            import net.fabricmc.fabric.api.event.Event;
+            class Demo {
+                @SubscribeEvent
+                void register() {
+                    Event.register(this::onTick);
+                    refreshHud();
+                }
+                void onTick() {}
+                void refreshHud() {}
+            }
+        "#;
+        let mut report = JavaAnalysis::default();
+        analyze_java_source("Demo.java", source, &mut report);
+        assert_eq!(report.parsed_source_files, 1);
+        assert!(report
+            .classes
+            .iter()
+            .any(|item| item.qualified_name == "example.Demo"));
+        assert!(report.methods.iter().any(|item| item.name == "register"));
+        assert!(report
+            .call_edges
+            .iter()
+            .any(|item| item.callee_expression.contains("Event.register")));
+        assert!(report
+            .call_edges
+            .iter()
+            .any(|item| item.resolved_target.as_deref() == Some("example.Demo#refreshHud")));
+        assert!(!report.event_hooks.is_empty());
+        assert!(report
+            .feature_evidence
+            .iter()
+            .any(|item| item.feature == "HUD / overlay rendering"));
+    }
+
+    #[test]
+    fn resolves_unique_cross_file_class_receiver() {
+        let mut report = JavaAnalysis::default();
+        analyze_java_source("src/app/Entry.java", "package app; class Entry { void run() { Helper.tick(); } }", &mut report);
+        analyze_java_source("src/app/util/Helper.java", "package app.util; class Helper { static void tick() {} }", &mut report);
+        super::resolve_project_calls(&mut report);
+        let edge = report.call_edges.iter().find(|edge| edge.callee_name == "tick").expect("cross-file call edge");
+        assert_eq!(edge.resolved_target.as_deref(), Some("app.util.Helper#tick"));
+        assert!(edge.resolution.contains("unique project class receiver"));
+    }
+    #[test]
+    fn reports_invalid_java_without_panicking() {
+        let mut report = JavaAnalysis::default();
+        analyze_java_source("Broken.java", "class { this is not Java", &mut report);
+        assert_eq!(report.parsed_source_files, 1);
+        assert_eq!(report.syntax_error_files, 1);
+        assert_eq!(report.syntax_error_details.len(), 1);
+        assert!(report.syntax_error_details[0].line > 0);
+        assert!(!report.syntax_error_details[0].node_kind.is_empty());
+    }
+}
+, ".");
+            normalized_name == receiver
+                || normalized_name.rsplit('.').next().is_some_and(|name| name == simple_name)
         });
         let Some(class) = classes.next() else {
             continue;
