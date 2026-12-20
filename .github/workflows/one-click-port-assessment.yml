@@ -597,7 +597,7 @@ jobs:
           FROM eclipse-temurin:${MC_JAVA}-jre AS minecraft-java
           FROM eclipse-temurin:25-jre
           COPY --from=minecraft-java /opt/java/openjdk /opt/java/mc
-          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb x11-xserver-utils libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers libx11-6 libxext6 libxi6 libxrender1 libxtst6 libxrandr2 libxcursor1 libxinerama1 libxxf86vm1 libasound2t64 && rm -rf /var/lib/apt/lists/*
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb x11-xserver-utils libgl1-mesa-dri mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/*
           DOCKER
           set +e
           timeout 300s docker run --rm --network none --read-only \
@@ -670,7 +670,11 @@ jobs:
               trace.write_text("", encoding="utf-8")
           server_log = Path("minecraft-server.log")
           if not server_log.exists(): server_log.write_text("No headless server log was produced. See runtime-trace-status.json.", encoding="utf-8")
+          client_log = Path("minecraft-client.log")
+          if not client_log.exists(): client_log.write_text("No isolated headless client log was produced. See client-runtime-status.json.", encoding="utf-8")
           defaults = {
+              "client-runtime-status.json": {"status":"not_run","reason":"client_runtime_stage_did_not_complete"},
+              "client-dependency-evidence.json": {"installed":[],"unresolved_required":[],"downloaded_bytes":0},
               "search-results.json": {"hits": [], "total_hits": 0},
               "bytecode-analysis.json": {"class_count": 0, "method_count": 0, "method_call_edges": 0, "archives_scanned": 0, "nested_archive_count": 0, "truncated": false, "classes": [], "methods": [], "method_calls": [], "limitations": ["Bytecode inventory did not complete."]},
               "source-analysis.json": {"java_source_files": [], "java_analysis": {"parsed_source_files": 0, "feature_evidence": [], "methods": [], "classes": [], "call_edges": [], "event_hooks": []}},
@@ -718,6 +722,8 @@ jobs:
           license_hints = [hint for item in metadata for hint in item.get("license_hints", [])]
           dependencies = [hint for item in metadata for hint in item.get("dependency_hints", [])]
           trace_status = json.loads(Path("runtime-trace-status.json").read_text(encoding="utf-8")) if Path("runtime-trace-status.json").exists() else {"status":"not_run"}
+          client_status = json.loads(Path("client-runtime-status.json").read_text(encoding="utf-8")) if Path("client-runtime-status.json").exists() else {"status":"not_run"}
+          client_dependencies = json.loads(Path("client-dependency-evidence.json").read_text(encoding="utf-8")) if Path("client-dependency-evidence.json").exists() else {"installed":[],"unresolved_required":[]}
           source_status = json.loads(Path("source-repository-status.json").read_text(encoding="utf-8")) if Path("source-repository-status.json").exists() else {"status":"unavailable"}
           try:
               source_analysis = json.loads(Path("source-analysis.json").read_text(encoding="utf-8"))
@@ -791,6 +797,10 @@ jobs:
                 "parse_errors": len(bytecode_analysis.get("parse_errors", [])),
                 "archive_errors": len(bytecode_analysis.get("archive_errors", []))
               },
+              "client_dependency_provisioning": {
+                "installed_required_modrinth_dependencies": len(client_dependencies.get("installed", [])),
+                "unresolved_required_dependencies": len(client_dependencies.get("unresolved_required", []))
+              },
               "archive_entries": inspection.get("archive_entry_count"),
               "license_hints": license_hints,
               "dependency_hints": dependencies,
@@ -801,6 +811,7 @@ jobs:
               "native_library_entries": native_entries[:100],
               "license_status_from_inspector": inspection.get("license_status"),
               "dynamic_analysis": trace_status,
+              "client_runtime": client_status,
               "runtime_trace_events": trace_events,
               "rust_reimplementation": "scaffold_only",
               "importable_hmod": False
@@ -808,7 +819,7 @@ jobs:
             "required_next_steps": [
               "Review the complete source license, notices, attribution and every bundled/transitive dependency before creating a derivative or redistributing it.",
               "Inspect the full source repository and resolve external APIs, Mixin targets, reflection, native libraries and build-time code generation.",
-              "Extend runtime coverage with client-side gameplay, real player interactions, rendering and network scenarios; current headless server traces cover only startup and idle paths.",
+              "Add feature-specific client player-action replay and assertions; the current isolated client harness proves boot/world-load only and does not prove Jade HUD or interaction parity.",
               "Map every feature to a documented API in the exact Horizon SDK pinned by the generated scaffold.",
               "Implement and test each feature in Rust, then run the official Horizon check/build and target-game verification."
             ],
@@ -816,6 +827,7 @@ jobs:
               "Downloaded Java bytecode is executed only in a disposable Docker container with no network, no Linux capabilities, bounded memory/CPU and no repository write token; build scripts are not executed.",
               "Static metadata and AST evidence are heuristics, not proof of portability or complete semantics.",
               "The generated Rust project is an official scaffold, not an automatic Java-to-Rust translation.",
+              "The optional client smoke stage boots a real client and test world in a network-isolated container, but does not exercise arbitrary mod-specific gameplay actions.",
               "No .hmod is emitted until a real feature implementation passes the official package checks."
             ]
           }
@@ -836,6 +848,7 @@ jobs:
             f"- Portability preflight: {portability}",
             f"- Static risk flags: {risk_label}",
             f"- Dynamic analysis: {trace_label} ({trace_events} trace events)",
+            f"- Client runtime: {client_status.get('status')} ({client_status.get('coverage', 'boot/world-load only')})",
             "- Rust output: OFFICIAL SCAFFOLD ONLY",
             "- Importable .hmod: NO",
             "",
@@ -860,6 +873,7 @@ jobs:
             ],
             "bytecode_inventory": report["assessment"]["bytecode_inventory"],
             "runtime_trace": trace_status,
+            "client_runtime": client_status,
             "hard_gates": [
               "license and dependency review",
               "Horizon SDK API mapping for every feature",
@@ -876,8 +890,8 @@ jobs:
           Path("RUST_PORT_PLAN.md").write_text("\n".join(plan_lines), encoding="utf-8")
           PY
           mkdir -p handoff
-          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json RUST_PORT_PLAN.md RUST_PORT_PLAN.json search-results.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
-          cp minecraft-server.log handoff/ 2>/dev/null || true
+          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json RUST_PORT_PLAN.md RUST_PORT_PLAN.json search-results.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl client-runtime-status.json client-dependency-evidence.json handoff/
+          cp minecraft-server.log minecraft-client.log handoff/ 2>/dev/null || true
           cp -r "$SCAFFOLD_DIR" handoff/rust-scaffold
           (cd handoff && zip -qr ../rust-port-handoff.zip .)
 
@@ -900,6 +914,9 @@ jobs:
             selected-project.json
             runtime-trace-status.json
             runtime-trace.jsonl
+            client-runtime-status.json
+            client-dependency-evidence.json
             minecraft-server.log
+            minecraft-client.log
           if-no-files-found: error
           retention-days: 30
