@@ -889,7 +889,9 @@ jobs:
               },
               "client_dependency_provisioning": {
                 "installed_required_modrinth_dependencies": len(client_dependencies.get("installed", [])),
-                "unresolved_required_dependencies": len(client_dependencies.get("unresolved_required", []))
+                "unresolved_required_dependencies": len(client_dependencies.get("unresolved_required", [])),
+                "resolution": client_dependencies.get("resolution", {"mode": "not_run"}),
+                "dependency_chain_evidence": [{"project_id": item.get("project_id"), "version_id": item.get("version_id"), "depth": item.get("depth"), "chain": item.get("chain")} for item in client_dependencies.get("installed", [])]
               },
               "archive_entries": inspection.get("archive_entry_count"),
               "license_hints": license_hints,
@@ -917,7 +919,7 @@ jobs:
               "Downloaded Java bytecode is executed only in a disposable Docker container with no network, no Linux capabilities, bounded memory/CPU and no repository write token; build scripts are not executed.",
               "Static metadata and AST evidence are heuristics, not proof of portability or complete semantics.",
               "The generated Rust project is an official scaffold, not an automatic Java-to-Rust translation.",
-              "The optional client smoke stage boots a real client and test world in a network-isolated container, but does not exercise arbitrary mod-specific gameplay actions. It provisions direct required Modrinth dependencies only; transitive and non-Modrinth dependencies still need review.",
+              "The optional client smoke stage boots a real client and test world in a network-isolated container, but does not exercise arbitrary mod-specific gameplay actions. It recursively provisions required Modrinth dependencies with count, depth and size limits; non-Modrinth or unresolved dependencies still need review.",
               "No .hmod is emitted until a real feature implementation passes the official package checks."
             ]
           }
