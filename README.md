@@ -8,9 +8,9 @@ A Rust-first discovery, analysis and reimplementation toolkit for bringing permi
 
 - [x] Modrinth project search workflow.
 - [x] Selected-version download and static JAR inspection workflow.
-- [x] Rust CLI for search and bounded metadata extraction.
+- [x] Rust CLI for search and bounded metadata extraction (64 KiB per metadata file; archive entry limit).
 - [x] Rust unit tests for common loader metadata recognition.
-- [ ] CI validation and official Horizon package smoke test.
+- [x] CI workflow for Rust formatting, tests and build (first run still needs confirmation).\n- [x] Official Horizon content-package smoke-test workflow added (first run still needs confirmation).
 - [ ] License/dependency/source analysis and feature inventory.
 - [ ] Rust code-port scaffolding against a pinned Horizon SDK.
 - [ ] Feature-by-feature reimplementation, runtime tests and final package validation.
