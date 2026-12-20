@@ -399,6 +399,8 @@ jobs:
           trace = Path("runtime-trace.jsonl")
           if not trace.exists():
               trace.write_text("", encoding="utf-8")
+          server_log = Path("minecraft-server.log")
+          if not server_log.exists(): server_log.write_text("No headless server log was produced. See runtime-trace-status.json.", encoding="utf-8")
           defaults = {
               "source-analysis.json": {"java_source_files": [], "java_analysis": {"parsed_source_files": 0, "feature_evidence": [], "methods": [], "classes": [], "call_edges": [], "event_hooks": []}},
               "source-repository-status.json": {"status": "unavailable"},
