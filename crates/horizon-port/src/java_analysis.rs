@@ -400,6 +400,9 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
     }
     let Some(tree) = parser.parse(source, None) else {
         output.syntax_error_files += 1;
+        if output.syntax_error_paths.len() < 2_000 {
+            output.syntax_error_paths.push(path.to_string());
+        }
         return;
     };
     if tree.root_node().has_error() {
