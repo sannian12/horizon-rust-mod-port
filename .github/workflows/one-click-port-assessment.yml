@@ -142,6 +142,7 @@ jobs:
 
       - uses: actions/setup-java@v4
         if: inputs.loader == 'fabric'
+        continue-on-error: true
         with:
           distribution: temurin
           java-version: "21"
@@ -150,11 +151,13 @@ jobs:
       - name: Build Java runtime trace agent
         if: inputs.loader == 'fabric'
         working-directory: tools/java-trace-agent
+        continue-on-error: true
         run: mvn --batch-mode --no-transfer-progress package
 
       - name: Resolve Minecraft Java and Fabric server versions
         id: mc-runtime
         if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
+        continue-on-error: true
         env:
           MC_VERSION: ${{ inputs.minecraft_version }}
         run: |
@@ -188,6 +191,7 @@ jobs:
 
       - uses: actions/setup-java@v4
         if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
+        continue-on-error: true
         with:
           distribution: temurin
           java-version: ${{ steps.mc-runtime.outputs.java_major }}
@@ -254,6 +258,7 @@ jobs:
 
       - name: Run mod in network-isolated headless server and capture traces
         if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
+        continue-on-error: true
         env:
           JAVA_MAJOR: ${{ steps.mc-runtime.outputs.java_major }}
         run: |
@@ -303,6 +308,20 @@ jobs:
           open("runtime-trace.jsonl", "w", encoding="utf-8").close()
           PY
 
+
+      - name: Normalize runtime trace artifacts
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          status = Path("runtime-trace-status.json")
+          if not status.exists():
+              status.write_text(json.dumps({"status":"not_run","reason":"runtime_provisioning_or_launch_step_did_not_complete"}, indent=2), encoding="utf-8")
+          trace = Path("runtime-trace.jsonl")
+          if not trace.exists():
+              trace.write_text("", encoding="utf-8")
+          PY
 
       - name: Generate official Horizon Rust scaffold
         env:
