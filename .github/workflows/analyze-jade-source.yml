@@ -1,6 +1,12 @@
 name: Analyze Jade Java source (AST)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/analyze-jade-source.yml'
+      - 'crates/horizon-port/**'
+      - 'Cargo.toml'
   workflow_dispatch:
     inputs:
       source_ref:
