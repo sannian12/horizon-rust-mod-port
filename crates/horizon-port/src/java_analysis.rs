@@ -320,201 +320,32 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
         let Some(receiver) = edge.receiver.as_deref() else {
             continue;
         };
-        if receiver
-            .split('.')
-            .any(|part| part.is_empty() || !part.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
-        {
+        if receiver.split('.').any(|part| {
+            part.is_empty()
+                || !part
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        }) {
             continue;
         }
         let Some(simple_name) = receiver.rsplit('.').next() else {
             continue;
         };
-        if !simple_name.chars().next().is_some_and(char::is_uppercase) {
+        if !simple_name
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_uppercase())
+        {
             continue;
         }
-        let mut classes = output
-            .classes
-            .iter()
-            .filter(|class| class.qualified_name.rsplit(' &'static [(&'static str, &'static [&'static str])] {
-    &[
-        (
-            "HUD / overlay rendering",
-            &[
-                "render",
-                "overlay",
-                "hud",
-                "tooltip",
-                "screen",
-                "drawcontext",
-            ],
-        ),
-        (
-            "Block / world inspection",
-            &[
-                "blockstate",
-                "blockentity",
-                "level",
-                "world",
-                "blockpos",
-                "raycast",
-            ],
-        ),
-        (
-            "Entity inspection",
-            &["entity", "livingentity", "player", "mob", "attributes"],
-        ),
-        (
-            "Item / inventory inspection",
-            &["itemstack", "inventory", "container", "slot", "itemhandler"],
-        ),
-        (
-            "Fluid / energy integrations",
-            &["fluid", "energy", "capability", "storag"],
-        ),
-        (
-            "Event-driven lifecycle",
-            &["event", "callback", "listener", "register", "subscribe"],
-        ),
-        (
-            "Networking / synchronization",
-            &["packet", "payload", "network", "channel", "sync", "codec"],
-        ),
-        (
-            "Configuration / preferences",
-            &["config", "option", "setting", "keybinding"],
-        ),
-        (
-            "Mixin / bytecode injection",
-            &["mixin", "inject", "redirect", "modifyarg", "wrapoperation"],
-        ),
-        (
-            "Registry / extension API",
-            &["registry", "plugin", "provider", "extension", "register"],
-        ),
-        (
-            "Server-side data access",
-            &["serverlevel", "serverplayer", "serverside"],
-        ),
-        (
-            "Commands / permissions",
-            &["command", "permission", "argument", "dispatcher"],
-        ),
-    ]
-}
-
-fn collect_feature_evidence(path: &str, source: &str, output: &mut JavaAnalysis) {
-    let mut counts: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
-    for (feature, patterns) in feature_patterns() {
-        for (line_index, line) in source.lines().enumerate() {
-            let lower = line.to_ascii_lowercase();
-            if patterns.iter().any(|pattern| lower.contains(pattern)) {
-                let entry = counts.entry(feature).or_insert((0, Vec::new()));
-                entry.0 += 1;
-                if entry.1.len() < 3 {
-                    entry
-                        .1
-                        .push(format!("{path}:{}: {}", line_index + 1, line.trim()));
-                }
-            }
-        }
-    }
-    for (feature, (evidence_count, examples)) in counts {
-        if output.feature_evidence.len() >= MAX_FEATURE_EVIDENCE {
-            break;
-        }
-        output.feature_evidence.push(FeatureEvidence {
-            feature: feature.to_string(),
-            evidence_count,
-            examples,
+        let mut classes = output.classes.iter().filter(|class| {
+            class
+                .qualified_name
+                .rsplit_once(char::from(36))
+                .map(|(_, name)| name)
+                .unwrap_or(&class.qualified_name)
+                == simple_name
         });
-    }
-}
-
-pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) {
-    let mut parser = Parser::new();
-    if parser
-        .set_language(&tree_sitter_java::LANGUAGE.into())
-        .is_err()
-    {
-        output.syntax_error_files += 1;
-        if output.syntax_error_paths.len() < 2_000 {
-            output.syntax_error_paths.push(path.to_string());
-        }
-        return;
-    }
-    let Some(tree) = parser.parse(source, None) else {
-        output.syntax_error_files += 1;
-        if output.syntax_error_paths.len() < 2_000 {
-            output.syntax_error_paths.push(path.to_string());
-        }
-        return;
-    };
-    if tree.root_node().has_error() {
-        output.syntax_error_files += 1;
-        if output.syntax_error_paths.len() < 2_000 {
-            output.syntax_error_paths.push(path.to_string());
-        }
-    }
-    output.parsed_source_files += 1;
-
-    let method_start = output.methods.len();
-    let call_start = output.call_edges.len();
-    walk_ast(tree.root_node(), source, path, "", "", output);
-    resolve_same_file_calls(output, method_start, call_start);
-    collect_feature_evidence(path, source, output);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{analyze_java_source, JavaAnalysis};
-
-    #[test]
-    fn extracts_java_ast_declarations_and_calls() {
-        let source = r#"
-            package example;
-            import net.fabricmc.fabric.api.event.Event;
-            class Demo {
-                @SubscribeEvent
-                void register() {
-                    Event.register(this::onTick);
-                    refreshHud();
-                }
-                void onTick() {}
-                void refreshHud() {}
-            }
-        "#;
-        let mut report = JavaAnalysis::default();
-        analyze_java_source("Demo.java", source, &mut report);
-        assert_eq!(report.parsed_source_files, 1);
-        assert!(report
-            .classes
-            .iter()
-            .any(|item| item.qualified_name == "Demo"));
-        assert!(report.methods.iter().any(|item| item.name == "register"));
-        assert!(report
-            .call_edges
-            .iter()
-            .any(|item| item.callee_expression.contains("Event.register")));
-        assert!(report
-            .call_edges
-            .iter()
-            .any(|item| item.resolved_target.as_deref() == Some("Demo#refreshHud")));
-        assert!(!report.event_hooks.is_empty());
-        assert!(report
-            .feature_evidence
-            .iter()
-            .any(|item| item.feature == "HUD / overlay rendering"));
-    }
-
-    #[test]
-    fn reports_invalid_java_without_panicking() {
-        let mut report = JavaAnalysis::default();
-        analyze_java_source("Broken.java", "class { this is not Java", &mut report);
-        assert_eq!(report.parsed_source_files, 1);
-        assert_eq!(report.syntax_error_files, 1);
-    }
-}
-).next() == Some(simple_name));
         let Some(class) = classes.next() else {
             continue;
         };
