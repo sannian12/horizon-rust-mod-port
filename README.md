@@ -123,7 +123,7 @@ This project helps discover Minecraft Java mods, inspect JARs and source reposit
 - [ ] Mixin target remapping, injection-point validation, and complete runtime semantics.
 - [ ] Feature-specific gameplay actions, HUD comparison, and regression tests.
 - [x] Verified Horizon 26.3 SDK pin and Jade-to-Horizon API mapping document.
-- [x] Automated Horizon native API compile/build probe; optional EULA-gated Horizon client hook runtime test.
+- [x] Automated Horizon native API compile/build probe; optional Minecraft-ownership/EULA-gated Horizon client hook runtime test.
 - [ ] Complete Rust feature implementation against verified Horizon SDK APIs.
 - [ ] In-game compatibility validation and final `.hmod` release.
 
@@ -144,7 +144,7 @@ Read the platform and workflow documentation:
 - `crates/horizon-port`: Rust discovery, JAR inspection, and analysis CLI.
 - `.github/workflows/one-click-port-assessment.yml`: one-click assessment and Rust scaffold workflow.
 - `.github/workflows/ci.yml`: formatting, tests, Clippy, and build checks.
-- `.github/workflows/horizon-package-smoke.yml`: official Horizon package smoke test.\n- `.github/workflows/horizon-sdk-client-smoke.yml`: pinned 26.3 SDK API build and EULA-gated client runtime probe.
+- `.github/workflows/horizon-package-smoke.yml`: official Horizon package smoke test.\n- `.github/workflows/horizon-sdk-client-smoke.yml`: pinned 26.3 SDK API build and Minecraft-ownership/EULA-gated client runtime probe.
 - `.github/workflows/java-runtime-trace-smoke.yml`: Java Agent fixture test.
 - `docs/`: platform, analysis, safety, and porting documentation.
 
