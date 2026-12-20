@@ -701,6 +701,32 @@ jobs:
               json.dump({"status":"skipped","reason":reason}, output, indent=2)
           PY
 
+      - name: Record optional analysis stage outcomes
+        if: always()
+        env:
+          SOURCE_REPOSITORY: ${{ steps.source-repository.outcome }}
+          SOURCE_AST: ${{ steps.source-ast.outcome }}
+          JAVA_SETUP: ${{ steps.java-setup.outcome }}
+          JAVA_AGENT_BUILD: ${{ steps.java-agent-build.outcome }}
+          BYTECODE_ANALYSIS: ${{ steps.bytecode-analysis.outcome }}
+          SERVER_RESOLVE: ${{ steps.mc-runtime.outcome }}
+          SERVER_JAVA_SETUP: ${{ steps.server-java-setup.outcome }}
+          SERVER_PROVISION: ${{ steps.server-provision.outcome }}
+          SERVER_RUN: ${{ steps.server-run.outcome }}
+          CLIENT_ASSETS: ${{ steps.client-assets.outcome }}
+          CLIENT_PROVISION: ${{ steps.client-provision.outcome }}
+          CLIENT_RUN: ${{ steps.client-run.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          keys = ['SOURCE_REPOSITORY','SOURCE_AST','JAVA_SETUP','JAVA_AGENT_BUILD','BYTECODE_ANALYSIS','SERVER_RESOLVE','SERVER_JAVA_SETUP','SERVER_PROVISION','SERVER_RUN','CLIENT_ASSETS','CLIENT_PROVISION','CLIENT_RUN']
+          stages = {key.lower(): (os.environ.get(key) or 'skipped') for key in keys}
+          payload = {'schema_version': 1, 'stages': stages, 'failed_stages': [name for name, outcome in stages.items() if outcome == 'failure'], 'skipped_stages': [name for name, outcome in stages.items() if outcome in ('skipped', 'cancelled')], 'note': 'Optional stage failures are recorded here and do not imply the analysis succeeded.'}
+          Path('workflow-stage-status.json').write_text(json.dumps(payload, indent=2), encoding='utf-8')
+          print(json.dumps(payload, indent=2))
+          PY
+
       - name: Normalize runtime trace artifacts
         if: always()
         run: |
