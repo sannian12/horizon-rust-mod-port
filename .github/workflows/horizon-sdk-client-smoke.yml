@@ -75,7 +75,7 @@ jobs:
         working-directory: horizon-client-api-probe
         run: cargo horizon-mod check --uses
 
-      - name: Build the native .hmod and client library
+      - name: Package the native .hmod source for the Horizon launcher
         working-directory: horizon-client-api-probe
         run: |
           set -euo pipefail
