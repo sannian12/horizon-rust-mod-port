@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{fs::File, io::Read, path::PathBuf, time::Duration};
 
 mod java_analysis;
-use java_analysis::{analyze_java_source, JavaAnalysis};
+use java_analysis::{analyze_java_source, resolve_project_calls, JavaAnalysis};
 
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;
 const MAX_METADATA_BYTES: u64 = 64 * 1024;
@@ -356,6 +356,7 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
         entries.push(name);
     }
 
+    resolve_project_calls(&mut java_analysis);
     java_analysis.limitations = vec![
         "Tree-sitter parses syntax; it does not perform Java compiler type checking.".into(),
         "Call targets are resolved only for unique same-file method-name matches; overloads and dynamic dispatch remain unresolved.".into(),
