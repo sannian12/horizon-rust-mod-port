@@ -27,6 +27,32 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           "$(go env GOPATH)/bin/actionlint" -color
+      - name: Syntax-check embedded Python workflow scripts
+        run: |
+          python3 - <<'PY'
+          import textwrap
+          from pathlib import Path
+          files = [Path(".github/workflows/one-click-port-assessment.yml")]
+          checked = 0
+          for path in files:
+              lines = path.read_text(encoding="utf-8").splitlines()
+              index = 0
+              while index < len(lines):
+                  if "python3 - <<'PY'" in lines[index]:
+                      end = index + 1
+                      while end < len(lines) and lines[end].strip() != "PY":
+                          end += 1
+                      if end == len(lines):
+                          raise SystemExit(f"Unclosed Python heredoc in {path}:{index + 1}")
+                      source = textwrap.dedent("\n".join(lines[index + 1:end]))
+                      compile(source, f"{path}:heredoc-{index + 1}", "exec")
+                      checked += 1
+                      index = end
+                  index += 1
+          print(f"Validated {checked} embedded Python scripts")
+          if checked == 0:
+              raise SystemExit("No embedded Python scripts were checked")
+          PY
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
