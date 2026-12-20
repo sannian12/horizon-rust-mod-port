@@ -829,7 +829,11 @@ jobs:
           (
             cd "$(cat scaffold-name.txt)"
             cargo horizon-mod check --uses
-            cargo horizon-mod build
+            if [ "$RUST_TARGET" = "wasm" ]; then
+              cargo horizon-mod build --wasm
+            else
+              cargo horizon-mod build
+            fi
             test -n "$(find target/horizon-mod -maxdepth 1 -type f -name '*.hmod' -print -quit)"
           )
           echo "SCAFFOLD_DIR=$(cat scaffold-name.txt)" >> "$GITHUB_ENV"
