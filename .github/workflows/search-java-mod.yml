@@ -1,0 +1,31 @@
+name: Search Java mods
+
+on:
+  workflow_dispatch:
+    inputs:
+      query:
+        description: Search words (for example, minimap)
+        required: true
+        type: string
+      limit:
+        description: Maximum results (1-100)
+        required: false
+        default: "30"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Search Modrinth
+        run: cargo run --release -p horizon-port -- search --query "${{ inputs.query }}" --limit "${{ inputs.limit }}" --output mod-search-results.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod-search-results
+          path: mod-search-results.json
+          if-no-files-found: error
