@@ -234,7 +234,11 @@ fn walk_ast(
     ) {
         if let Some(name) = field_text(node, "name", source) {
             let qualified = if owner.is_empty() {
-                if package_name.is_empty() { name.to_string() } else { format!("{package_name}.{name}") }
+                if package_name.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{package_name}.{name}")
+                }
             } else {
                 format!("{}${}", owner, name)
             };
@@ -540,7 +544,16 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
         let mut cursor = root.walk();
         root.children(&mut cursor)
             .find(|child| child.kind() == "package_declaration")
-            .map(|node| node_text(node, source).trim().strip_prefix("package").unwrap_or(node_text(node, source).trim()).trim().trim_end_matches(';').trim().to_string())
+            .map(|node| {
+                node_text(node, source)
+                    .trim()
+                    .strip_prefix("package")
+                    .unwrap_or(node_text(node, source).trim())
+                    .trim()
+                    .trim_end_matches(';')
+                    .trim()
+                    .to_string()
+            })
             .unwrap_or_default()
     };
 
@@ -596,13 +609,26 @@ mod tests {
     #[test]
     fn resolves_unique_cross_file_class_receiver() {
         let mut report = JavaAnalysis::default();
-        analyze_java_source("src/app/Entry.java", "package app; class Entry { void run() { Helper.tick(); } }", &mut report);
-        analyze_java_source("src/app/util/Helper.java", "package app.util; class Helper { static void tick() {} }", &mut report);
+        analyze_java_source(
+            "src/app/Entry.java",
+            "package app; class Entry { void run() { Helper.tick(); } }",
+            &mut report,
+        );
+        analyze_java_source(
+            "src/app/util/Helper.java",
+            "package app.util; class Helper { static void tick() {} }",
+            &mut report,
+        );
         super::resolve_project_calls(&mut report);
-        let edge = report.call_edges.iter().find(|edge| edge.callee_name == "tick").expect("cross-file call edge");
+        let edge = report
+            .call_edges
+            .iter()
+            .find(|edge| edge.callee_name == "tick")
+            .expect("cross-file call edge");
         assert_eq!(edge.resolved_target.as_deref(), Some("app.util.Helper#tick"));
         assert!(edge.resolution.contains("unique project class receiver"));
     }
+
     #[test]
     fn reports_invalid_java_without_panicking() {
         let mut report = JavaAnalysis::default();
