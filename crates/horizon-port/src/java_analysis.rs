@@ -1114,7 +1114,8 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
     let package_name = {
         let root = tree.root_node();
         let mut cursor = root.walk();
-        root.children(&mut cursor)
+        let package_name = root
+            .children(&mut cursor)
             .find(|child| child.kind() == "package_declaration")
             .map(|node| {
                 node_text(node, source)
@@ -1126,7 +1127,8 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
                     .trim()
                     .to_string()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        package_name
     };
 
     if output.source_units.len() < MAX_DECLARATIONS_TOTAL {
