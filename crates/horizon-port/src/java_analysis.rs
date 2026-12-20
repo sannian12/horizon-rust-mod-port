@@ -178,7 +178,7 @@ fn walk_ast(
             let qualified = if owner.is_empty() {
                 name.to_string()
             } else {
-                format!("{owner}$${name}")
+                format!("{}${}", owner, name)
             };
             if output.classes.len() < MAX_DECLARATIONS_PER_FILE {
                 output.classes.push(ClassInfo {
