@@ -12,6 +12,21 @@ Horizon uses one `.hmod` package format for three mod kinds:
 
 Fabric, Forge and NeoForge JARs do not run directly because Horizon does not provide the Java runtime or those loader APIs. Their assets, data and declarative resources may be reusable; behavior must be reimplemented.
 
+## Verified Minecraft 26.3 SDK pin
+
+The verified official SDK build for this project's Minecraft 26.3 target is
+`7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (Nightly 2026-12-13). Its
+`research-lock.json` pins Minecraft 26.3. Do not use the current unpinned
+Nightly as a substitute: Horizon main has since advanced to Minecraft 26.4.1.
+
+The pinned build publishes native SDK slices for Linux x86-64, macOS ARM64 and
+Windows x86-64. It does not publish an Android ARM64 native slice. The portable
+WASM target is worth checking, but it still depends on a Horizon client build
+for the target host and on the API items used being available to WASM.
+
+See [the verified API mapping](HORIZON_API_MAPPING.md) and the
+`Horizon SDK and client runtime smoke test` workflow.
+
 ## Official tool
 
 The documented tool is `cargo-horizon-mod`, installed from the official Horizon repository:
