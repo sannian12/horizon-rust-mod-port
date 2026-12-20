@@ -606,6 +606,39 @@ mod tests {
     }
 
     #[test]
+    fn parses_mixin_config_and_access_widener_resources() {
+        let mixins = super::parse_integration_resource(
+            "example.mixins.json",
+            r#"{"package":"example.mixin","mixins":["HudMixin"],"client":["ClientMixin"],"server":["ServerMixin"]}"#,
+        );
+        assert_eq!(mixins.kind, "mixin_config");
+        assert!(mixins.entries.iter().any(|item| item == "mixins:example.mixin.HudMixin"));
+        assert!(mixins.entries.iter().any(|item| item == "client:example.mixin.ClientMixin"));
+
+        let access = super::parse_integration_resource(
+            "example.accesswidener",
+            "accessWidener v2 named\n# comment\naccessible class net/minecraft/Example",
+        );
+        assert_eq!(access.kind, "access_widener");
+        assert_eq!(access.entries.len(), 1);
+        assert!(access.entries[0].starts_with("accessible class"));
+    }
+
+    #[test]
+    fn builds_evidence_linked_rust_feature_plan() {
+        let mut analysis = crate::java_analysis::JavaAnalysis::default();
+        analysis.feature_evidence.push(crate::java_analysis::FeatureEvidence {
+            feature: "HUD / overlay rendering".to_string(),
+            evidence_count: 4,
+            examples: vec!["Hud.java:10".to_string()],
+        });
+        let plan = super::build_rust_feature_plan(&analysis);
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].rust_module, "hud.rs");
+        assert_eq!(plan[0].status, "analysis_only_requires_manual_api_mapping");
+    }
+
+    #[test]
     fn recognizes_common_license_files() {
         assert!(is_license_filename("LICENSE"));
         assert!(is_license_filename("META-INF/NOTICE.txt"));
