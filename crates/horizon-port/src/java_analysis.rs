@@ -4,6 +4,7 @@ use tree_sitter::{Node, Parser};
 
 const MAX_DECLARATIONS_PER_FILE: usize = 20_000;
 const MAX_CALLS_PER_FILE: usize = 100_000;
+const MAX_FEATURE_EVIDENCE: usize = 2_000;
 
 #[derive(Debug, Default, Serialize)]
 pub struct JavaAnalysis {
@@ -128,6 +129,7 @@ fn collect_feature_evidence(path: &str, source: &str, output: &mut JavaAnalysis)
         }
     }
     for (feature, (evidence_count, examples)) in counts {
+        if output.feature_evidence.len() >= MAX_FEATURE_EVIDENCE { break; }
         output.feature_evidence.push(FeatureEvidence { feature: feature.to_string(), evidence_count, examples });
     }
 }
