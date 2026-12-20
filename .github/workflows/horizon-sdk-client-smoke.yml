@@ -86,11 +86,49 @@ jobs:
           cargo horizon-mod build
           test -n "$(find target/horizon-mod -maxdepth 1 -type f -name '*.hmod' -print -quit)"
 
+      - name: Generate and build a WebAssembly probe for the real client
+        run: |
+          set -euo pipefail
+          cargo horizon-mod new horizon-wasm-api-probe --template wasm --horizon "$HORIZON_BUILD"
+          cat > horizon-wasm-api-probe/src/lib.rs <<'RS'
+          use mod_api::{self, ClientHost, GuiRenderPostEvent, Hooks};
+
+          #[derive(Default)]
+          struct Probe;
+
+          #[mod_api::horizon_mod]
+          impl Hooks for Probe {
+              fn gui_render_post(
+                  &self,
+                  _host: &dyn ClientHost,
+                  event: &mut GuiRenderPostEvent<'_>,
+              ) {
+                  let [width, _height] = event.batch.size();
+                  let x = (width - 270.0).max(8.0);
+                  event.batch.fill([x, 8.0, 262.0, 26.0], 0xE020_3040);
+                  event.batch.text(
+                      "HORIZON_API_PROBE_OK",
+                      [x + 8.0, 15.0],
+                      0xFFFF_FFFF,
+                      true,
+                  );
+              }
+          }
+          RS
+          (
+            cd horizon-wasm-api-probe
+            cargo horizon-mod check --uses
+            cargo horizon-mod build --wasm
+            test -n "$(find target/horizon-mod -maxdepth 1 -type f -name '*.hmod' -print -quit)"
+          )
+
       - name: Upload SDK API probe package
         uses: actions/upload-artifact@v4
         with:
           name: horizon-26.3-api-probe
-          path: horizon-client-api-probe/target/horizon-mod/*.hmod
+          path: |
+            horizon-client-api-probe/target/horizon-mod/*.hmod
+            horizon-wasm-api-probe/target/horizon-mod/*.hmod
           if-no-files-found: error
 
       - name: Install Java 25 for pinned resource preparation
@@ -104,7 +142,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb ffmpeg libvulkan1 mesa-vulkan-drivers libxkbcommon0 libx11-6 libxcb1 libxrandr2 libxi6 libxcursor1 libxinerama1 libasound2t64 libudev1 libgl1 libegl1
+          sudo apt-get install -y xvfb ffmpeg tesseract-ocr libvulkan1 mesa-vulkan-drivers libxkbcommon0 libx11-6 libxcb1 libxrandr2 libxi6 libxcursor1 libxinerama1 libasound2t64 libudev1 libgl1 libegl1
 
       - name: Check out the exact Horizon 26.3 resource preparer revision
         if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
@@ -112,9 +150,29 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/horizon-rust/horizon.git horizon-sdk-source
           git -C horizon-sdk-source checkout --detach "$HORIZON_BUILD"
 
-      - name: Install the matching official horizon-prepare tool
+      - name: Download and verify the pinned Horizon 26.3 client release
         if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
-        run: cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$HORIZON_BUILD" horizon-prepare
+        run: |
+          set -euo pipefail
+          release="https://github.com/horizon-rust/horizon/releases/download/nightly-2026-12-13"
+          curl -fsSL "$release/horizon-linux-x86_64.tar.gz" -o horizon-linux-x86_64.tar.gz
+          curl -fsSL "$release/SHA256SUMS" -o horizon-SHA256SUMS
+          grep -F "horizon-linux-x86_64.tar.gz" horizon-SHA256SUMS | sha256sum --check -
+          mkdir -p horizon-client-release
+          tar -xzf horizon-linux-x86_64.tar.gz -C horizon-client-release
+          client="$(find horizon-client-release -type f -name horizon-client -print -quit)"
+          test -n "$client"
+          chmod +x "$client"
+          echo "HORIZON_CLIENT=$PWD/$client" >> "$GITHUB_ENV"
+
+      - name: Locate the matching official horizon-prepare binary
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        run: |
+          set -euo pipefail
+          prepare="$(find horizon-client-release -type f -name horizon-prepare -print -quit)"
+          test -n "$prepare"
+          chmod +x "$prepare"
+          echo "HORIZON_PREPARE=$PWD/$prepare" >> "$GITHUB_ENV"
 
       - name: Download and verify pinned Minecraft 26.3 client, server, libraries and assets
         if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
@@ -242,42 +300,53 @@ jobs:
             --java-home "$JAVA_HOME" \
             --complete
 
-      - name: Run the Horizon client and verify gui_render_post actually fires
+      - name: Run the Horizon client and verify the WebAssembly HUD hook renders
         if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
-        working-directory: horizon-client-api-probe
+        working-directory: horizon-wasm-api-probe
         run: |
           set -euo pipefail
-          export HORIZON_PROBE_MARKER="$GITHUB_WORKSPACE/horizon-client-hook.marker"
-          rm -f "$HORIZON_PROBE_MARKER"
+          mod="$(find target/horizon-mod -maxdepth 1 -type f -name '*.hmod' -print -quit)"
+          test -n "$mod"
+          mkdir -p "$GITHUB_WORKSPACE/horizon-game" "$GITHUB_WORKSPACE/horizon-home"
           xvfb-run -a -s "-screen 0 1280x720x24" bash -euo pipefail -s <<'BASH'
-            (
-              for attempt in $(seq 1 120); do
-                if [ -s "$HORIZON_PROBE_MARKER" ]; then
-                  ffmpeg -y -loglevel error -f x11grab -video_size 1280x720 -i "$DISPLAY" -frames:v 1 "$GITHUB_WORKSPACE/horizon-client-probe.png"
-                  exit 0
-                fi
-                sleep 1
-              done
-              exit 1
-            ) &
-            capture_pid=$!
             set +e
-            timeout --signal=INT --kill-after=20s 120s cargo horizon-mod run -- --resources "$GITHUB_WORKSPACE/horizon-resources" > "$GITHUB_WORKSPACE/horizon-client.log" 2>&1
+            timeout --signal=INT --kill-after=20s 150s "$HORIZON_CLIENT" \
+              --resources "$GITHUB_WORKSPACE/horizon-resources" \
+              --game-dir "$GITHUB_WORKSPACE/horizon-game" \
+              --home "$GITHUB_WORKSPACE/horizon-home" \
+              --width 1280 --height 720 \
+              --developer-single-player \
+              --dev-mod "$GITHUB_WORKSPACE/horizon-wasm-api-probe/target/horizon-mod/$(basename "$mod")" \
+              > "$GITHUB_WORKSPACE/horizon-client.log" 2>&1 &
+            client_pid=$!
+            rendered=false
+            for attempt in $(seq 1 24); do
+              sleep 5
+              if ! kill -0 "$client_pid" 2>/dev/null; then
+                break
+              fi
+              ffmpeg -y -loglevel error -f x11grab -video_size 1280x720 -i "$DISPLAY" -frames:v 1 "$GITHUB_WORKSPACE/horizon-client-probe.png" || true
+              if tesseract "$GITHUB_WORKSPACE/horizon-client-probe.png" stdout 2>/dev/null | grep -q "HORIZON_API_PROBE_OK"; then
+                rendered=true
+                break
+              fi
+            done
+            kill -INT "$client_pid" 2>/dev/null || true
+            wait "$client_pid"
             client_status=$?
             set -e
-            wait "$capture_pid"
-            if [ ! -s "$HORIZON_PROBE_MARKER" ]; then
-              echo "Horizon client did not invoke gui_render_post."
-              tail -n 160 "$GITHUB_WORKSPACE/horizon-client.log" || true
+            if [ "$rendered" != true ]; then
+              echo "The Horizon client did not visibly render the WebAssembly HUD probe."
+              tail -n 180 "$GITHUB_WORKSPACE/horizon-client.log" || true
               exit 1
             fi
-            if [ "$client_status" -ne 124 ] && [ "$client_status" -ne 130 ] && [ "$client_status" -ne 0 ]; then
+            if [ "$client_status" -ne 0 ] && [ "$client_status" -ne 130 ] && [ "$client_status" -ne 143 ]; then
               echo "Horizon client exited unexpectedly with status $client_status."
-              tail -n 160 "$GITHUB_WORKSPACE/horizon-client.log" || true
+              tail -n 180 "$GITHUB_WORKSPACE/horizon-client.log" || true
               exit 1
             fi
             test -s "$GITHUB_WORKSPACE/horizon-client-probe.png"
-            echo "Horizon 26.3 client hook executed and a HUD screenshot was captured."
+            echo "Horizon 26.3 client visibly rendered the WebAssembly gui_render_post probe."
           BASH
 
       - name: Upload client runtime evidence
@@ -287,8 +356,7 @@ jobs:
           name: horizon-26.3-client-runtime-evidence
           path: |
             horizon-client.log
-            horizon-client-hook.marker
             horizon-client-probe.png
-            horizon-client-api-probe/target/horizon-mod/native/**/build.log
+            horizon-client-api-probe/target/horizon-mod/**/build.log
             horizon-resources/horizon-prepare.json
           if-no-files-found: warn
