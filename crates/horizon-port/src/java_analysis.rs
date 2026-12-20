@@ -174,20 +174,34 @@ pub struct FeatureEvidence {
     pub examples: Vec<String>,
 }
 
-
 fn annotation_invocations(text: &str) -> Vec<(String, String)> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
     let mut index = 0usize;
     while index < bytes.len() {
-        if bytes[index] != b'@' { index += 1; continue; }
+        if bytes[index] != b'@' {
+            index += 1;
+            continue;
+        }
         let start = index + 1;
         let mut end = start;
-        while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'.' || bytes[end] == 36) { end += 1; }
-        if end == start { index += 1; continue; }
+        while end < bytes.len()
+            && (bytes[end].is_ascii_alphanumeric()
+                || bytes[end] == b'_'
+                || bytes[end] == b'.'
+                || bytes[end] == 36)
+        {
+            end += 1;
+        }
+        if end == start {
+            index += 1;
+            continue;
+        }
         let name = text[start..end].to_string();
         let mut cursor = end;
-        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
         if cursor >= bytes.len() || bytes[cursor] != b'(' {
             found.push((name, String::new()));
             index = end;
@@ -201,12 +215,20 @@ fn annotation_invocations(text: &str) -> Vec<(String, String)> {
         while cursor < bytes.len() && depth > 0 {
             let ch = bytes[cursor];
             if in_string {
-                if escaped { escaped = false; }
-                else if ch == b'\\' { escaped = true; }
-                else if ch == b'"' { in_string = false; }
-            } else if ch == b'"' { in_string = true; }
-            else if ch == b'(' { depth += 1; }
-            else if ch == b')' { depth -= 1; }
+                if escaped {
+                    escaped = false;
+                } else if ch == b'\\' {
+                    escaped = true;
+                } else if ch == b'"' {
+                    in_string = false;
+                }
+            } else if ch == b'"' {
+                in_string = true;
+            } else if ch == b'(' {
+                depth += 1;
+            } else if ch == b')' {
+                depth -= 1;
+            }
             cursor += 1;
         }
         let args_end = cursor.saturating_sub(1);
@@ -222,29 +244,53 @@ fn named_string_values(arguments: &str, key: &str) -> Vec<String> {
     let mut index = 0usize;
     while index + key.len() <= bytes.len() {
         if bytes[index..].starts_with(key.as_bytes()) {
-            let before_ok = index == 0 || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
+            let before_ok = index == 0
+                || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
             let after = index + key.len();
-            let after_ok = after == bytes.len() || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+            let after_ok = after == bytes.len()
+                || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
             if before_ok && after_ok {
                 let mut cursor = after;
-                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
                 if cursor < bytes.len() && bytes[cursor] == b'=' {
                     cursor += 1;
-                    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
-                    while cursor < bytes.len() && bytes[cursor] != b'"' && bytes[cursor] != b',' && bytes[cursor] != b'}' { cursor += 1; }
+                    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                        cursor += 1;
+                    }
+                    while cursor < bytes.len()
+                        && bytes[cursor] != b'"'
+                        && bytes[cursor] != b','
+                        && bytes[cursor] != b'}'
+                    {
+                        cursor += 1;
+                    }
                     while cursor < bytes.len() && bytes[cursor] == b'"' {
                         cursor += 1;
                         let start = cursor;
                         let mut escaped = false;
                         while cursor < bytes.len() {
-                            if escaped { escaped = false; }
-                            else if bytes[cursor] == b'\\' { escaped = true; }
-                            else if bytes[cursor] == b'"' { break; }
+                            if escaped {
+                                escaped = false;
+                            } else if bytes[cursor] == b'\\' {
+                                escaped = true;
+                            } else if bytes[cursor] == b'"' {
+                                break;
+                            }
                             cursor += 1;
                         }
-                        if cursor <= bytes.len() { values.push(arguments[start..cursor].to_string()); }
-                        if cursor < bytes.len() { cursor += 1; }
-                        while cursor < bytes.len() && (bytes[cursor].is_ascii_whitespace() || bytes[cursor] == b',') { cursor += 1; }
+                        if cursor <= bytes.len() {
+                            values.push(arguments[start..cursor].to_string());
+                        }
+                        if cursor < bytes.len() {
+                            cursor += 1;
+                        }
+                        while cursor < bytes.len()
+                            && (bytes[cursor].is_ascii_whitespace() || bytes[cursor] == b',')
+                        {
+                            cursor += 1;
+                        }
                     }
                 }
             }
@@ -256,9 +302,13 @@ fn named_string_values(arguments: &str, key: &str) -> Vec<String> {
 
 fn class_literal_values(arguments: &str) -> Vec<String> {
     let mut values = Vec::new();
-    for token in arguments.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '$')) {
+    for token in arguments
+        .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '$'))
+    {
         if let Some(class_name) = token.strip_suffix(".class") {
-            if !class_name.is_empty() { values.push(class_name.to_string()); }
+            if !class_name.is_empty() {
+                values.push(class_name.to_string());
+            }
         }
     }
     values.sort();
@@ -267,10 +317,21 @@ fn class_literal_values(arguments: &str) -> Vec<String> {
 }
 
 fn named_value_token(arguments: &str, key: &str) -> Option<String> {
-    arguments.split(|ch: char| ch == ',' || ch == ')').find_map(|part| {
-        let value = part.trim().strip_prefix(key)?.trim().strip_prefix('=')?.trim();
-        if value.is_empty() { None } else { Some(value.trim_matches('"').to_string()) }
-    })
+    arguments
+        .split(|ch: char| ch == ',' || ch == ')')
+        .find_map(|part| {
+            let value = part
+                .trim()
+                .strip_prefix(key)?
+                .trim()
+                .strip_prefix('=')?
+                .trim();
+            if value.is_empty() {
+                None
+            } else {
+                Some(value.trim_matches('"').to_string())
+            }
+        })
 }
 
 fn first_string_literal(arguments: &str) -> Option<String> {
@@ -281,22 +342,62 @@ fn first_string_literal(arguments: &str) -> Option<String> {
 }
 
 fn numeric_argument(arguments: &str, key: &str) -> Option<i64> {
-    arguments.split(|ch: char| ch == ',' || ch == ')')
-        .find_map(|part| part.trim().strip_prefix(key).and_then(|v| v.trim().strip_prefix('='))?.trim().parse().ok())
+    arguments
+        .split(|ch: char| ch == ',' || ch == ')')
+        .find_map(|part| {
+            part.trim()
+                .strip_prefix(key)
+                .and_then(|v| v.trim().strip_prefix('='))?
+                .trim()
+                .parse()
+                .ok()
+        })
 }
 
 fn boolean_argument(arguments: &str, key: &str) -> Option<bool> {
-    arguments.split(|ch: char| ch == ',' || ch == ')')
-        .find_map(|part| part.trim().strip_prefix(key).and_then(|v| v.trim().strip_prefix('='))?.trim().parse().ok())
+    arguments
+        .split(|ch: char| ch == ',' || ch == ')')
+        .find_map(|part| {
+            part.trim()
+                .strip_prefix(key)
+                .and_then(|v| v.trim().strip_prefix('='))?
+                .trim()
+                .parse()
+                .ok()
+        })
 }
 
-fn build_mixin_evidence(path: &str, owner: &str, member: &str, raw_modifiers: &str, output: &mut JavaAnalysis) {
+fn build_mixin_evidence(
+    path: &str,
+    owner: &str,
+    member: &str,
+    raw_modifiers: &str,
+    output: &mut JavaAnalysis,
+) {
     for (annotation, arguments) in annotation_invocations(raw_modifiers) {
         let simple = annotation.rsplit('.').next().unwrap_or(&annotation);
         let lower = simple.to_ascii_lowercase();
         let is_mixin = lower == "mixin";
-        let is_injector = ["inject", "redirect", "modifyarg", "modifyvariable", "modifyconstant", "modifyexpressionvalue", "modifyreceiver", "modifyreturnvalue", "wrapoperation", "wrapwithcondition", "overwrite", "shadow", "accessor", "invoker"].contains(&lower.as_str());
-        if !is_mixin && !is_injector { continue; }
+        let is_injector = [
+            "inject",
+            "redirect",
+            "modifyarg",
+            "modifyvariable",
+            "modifyconstant",
+            "modifyexpressionvalue",
+            "modifyreceiver",
+            "modifyreturnvalue",
+            "wrapoperation",
+            "wrapwithcondition",
+            "overwrite",
+            "shadow",
+            "accessor",
+            "invoker",
+        ]
+        .contains(&lower.as_str());
+        if !is_mixin && !is_injector {
+            continue;
+        }
         let mut injection_points = Vec::new();
         let mut at_targets = Vec::new();
         let mut ordinal = None;
@@ -304,7 +405,9 @@ fn build_mixin_evidence(path: &str, owner: &str, member: &str, raw_modifiers: &s
         for (nested_name, nested_args) in annotation_invocations(&arguments) {
             if nested_name.rsplit('.').next() == Some("At") {
                 let mut points = named_string_values(&nested_args, "value");
-                if points.is_empty() { points.extend(first_string_literal(&nested_args)); }
+                if points.is_empty() {
+                    points.extend(first_string_literal(&nested_args));
+                }
                 injection_points.extend(points);
                 at_targets.extend(named_string_values(&nested_args, "target"));
                 ordinal = ordinal.or_else(|| numeric_argument(&nested_args, "ordinal"));
@@ -340,7 +443,9 @@ fn callback_expressions(node: Node<'_>, source: &str, output: &mut Vec<String>) 
         return;
     }
     let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) { callback_expressions(child, source, output); }
+    for child in node.named_children(&mut cursor) {
+        callback_expressions(child, source, output);
+    }
 }
 
 fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
@@ -488,8 +593,17 @@ fn walk_ast(
             };
             let annotations = annotation_hints(node, source);
             let mut modifier_cursor = node.walk();
-            if let Some(modifiers) = node.children(&mut modifier_cursor).find(|child| child.kind() == "modifiers") {
-                build_mixin_evidence(path, &qualified, "<class>", node_text(modifiers, source), output);
+            if let Some(modifiers) = node
+                .children(&mut modifier_cursor)
+                .find(|child| child.kind() == "modifiers")
+            {
+                build_mixin_evidence(
+                    path,
+                    &qualified,
+                    "<class>",
+                    node_text(modifiers, source),
+                    output,
+                );
             }
             for annotation in &annotations {
                 if annotation.to_ascii_lowercase().contains("mixin")
@@ -534,17 +648,37 @@ fn walk_ast(
                     values
                 })
                 .unwrap_or_default();
-            let return_type = field_text(node, "type", source).map(|value| value.trim().to_string());
+            let return_type =
+                field_text(node, "type", source).map(|value| value.trim().to_string());
             let annotations = annotation_hints(node, source);
             let mut modifier_cursor = node.walk();
-            if let Some(modifiers) = node.children(&mut modifier_cursor).find(|child| child.kind() == "modifiers") {
-                build_mixin_evidence(path, &next_owner, name, node_text(modifiers, source), output);
+            if let Some(modifiers) = node
+                .children(&mut modifier_cursor)
+                .find(|child| child.kind() == "modifiers")
+            {
+                build_mixin_evidence(
+                    path,
+                    &next_owner,
+                    name,
+                    node_text(modifiers, source),
+                    output,
+                );
             }
             for annotation in &annotations {
                 let lower = annotation.to_ascii_lowercase();
-                if ["inject", "redirect", "modifyarg", "modifyvariable", "wrapoperation", "overwrite", "shadow", "accessor", "invoker"]
-                    .iter()
-                    .any(|needle| lower.contains(needle))
+                if [
+                    "inject",
+                    "redirect",
+                    "modifyarg",
+                    "modifyvariable",
+                    "wrapoperation",
+                    "overwrite",
+                    "shadow",
+                    "accessor",
+                    "invoker",
+                ]
+                .iter()
+                .any(|needle| lower.contains(needle))
                     && output.integration_evidence.len() < MAX_DECLARATIONS_TOTAL
                 {
                     output.integration_evidence.push(IntegrationEvidence {
@@ -597,7 +731,11 @@ fn walk_ast(
     if kind == "method_reference" && output.callback_references.len() < MAX_CALL_EDGES_TOTAL {
         output.callback_references.push(CallbackReference {
             source_file: path.to_string(),
-            caller: if next_method.is_empty() { format!("{next_owner}#<initializer>") } else { next_method.clone() },
+            caller: if next_method.is_empty() {
+                format!("{next_owner}#<initializer>")
+            } else {
+                next_method.clone()
+            },
             expression: node_text(node, source).trim().to_string(),
             line: node.start_position().row + 1,
             resolved_target: None,
@@ -631,7 +769,9 @@ fn walk_ast(
             event_like,
         });
         let mut callbacks = Vec::new();
-        if let Some(arguments) = node.child_by_field_name("arguments") { callback_expressions(arguments, source, &mut callbacks); }
+        if let Some(arguments) = node.child_by_field_name("arguments") {
+            callback_expressions(arguments, source, &mut callbacks);
+        }
         if event_like && output.event_hooks.len() < MAX_EVENT_HOOKS {
             output.event_hooks.push(EventHook {
                 source_file: path.to_string(),
@@ -667,7 +807,15 @@ fn walk_ast(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_ast(child, source, path, package_name, &next_owner, &next_method, output);
+        walk_ast(
+            child,
+            source,
+            path,
+            package_name,
+            &next_owner,
+            &next_method,
+            output,
+        );
     }
 }
 
@@ -732,7 +880,9 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
         let explicit_imports: Vec<&str> = output
             .import_bindings
             .iter()
-            .filter(|item| item.source_file == edge.source_file && !item.is_static && !item.is_wildcard)
+            .filter(|item| {
+                item.source_file == edge.source_file && !item.is_static && !item.is_wildcard
+            })
             .map(|item| item.import_name.as_str())
             .collect();
         let wildcard_imports: Vec<&str> = output
@@ -743,15 +893,22 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
             .collect();
 
         let mut classes = output.classes.iter().filter(|class| {
-            let simple_name = class.qualified_name.rsplit(|ch| ch == '.' || ch == '$').next().unwrap_or(&class.qualified_name);
+            let simple_name = class
+                .qualified_name
+                .rsplit(|ch| ch == '.' || ch == '$')
+                .next()
+                .unwrap_or(&class.qualified_name);
             class.qualified_name == receiver
                 || (!source_package.is_empty()
                     && class.package_name == source_package
                     && simple_name == receiver)
-                || explicit_imports.iter().any(|name| *name == class.qualified_name.as_str() && name.rsplit('.').next() == Some(receiver))
-                || wildcard_imports.iter().any(|package| {
-                    class.package_name == *package && simple_name == receiver
+                || explicit_imports.iter().any(|name| {
+                    *name == class.qualified_name.as_str()
+                        && name.rsplit('.').next() == Some(receiver)
                 })
+                || wildcard_imports
+                    .iter()
+                    .any(|package| class.package_name == *package && simple_name == receiver)
         });
         let Some(class) = classes.next() else {
             continue;
@@ -801,8 +958,12 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
     }
     for callback in &output.callback_references {
         if let Some(target) = &callback.resolved_target {
-            if !nodes.contains(&callback.caller) { nodes.push(callback.caller.clone()); }
-            if !nodes.contains(target) { nodes.push(target.clone()); }
+            if !nodes.contains(&callback.caller) {
+                nodes.push(callback.caller.clone());
+            }
+            if !nodes.contains(target) {
+                nodes.push(target.clone());
+            }
             if edges.len() < MAX_CALL_EDGES_TOTAL {
                 edges.push(DependencyEdge {
                     source_file: callback.source_file.clone(),
@@ -977,7 +1138,15 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
 
     let method_start = output.methods.len();
     let call_start = output.call_edges.len();
-    walk_ast(tree.root_node(), source, path, &package_name, "", "", output);
+    walk_ast(
+        tree.root_node(),
+        source,
+        path,
+        &package_name,
+        "",
+        "",
+        output,
+    );
     resolve_same_file_calls(output, method_start, call_start);
     collect_feature_evidence(path, source, output);
 }
@@ -1004,12 +1173,24 @@ mod tests {
         let mut report = JavaAnalysis::default();
         analyze_java_source("Demo.java", source, &mut report);
         assert_eq!(report.parsed_source_files, 1);
-        assert!(report.classes.iter().any(|item| item.qualified_name == "example.Demo"));
+        assert!(report
+            .classes
+            .iter()
+            .any(|item| item.qualified_name == "example.Demo"));
         assert!(report.methods.iter().any(|item| item.name == "register"));
-        assert!(report.call_edges.iter().any(|item| item.callee_expression.contains("Event.register")));
-        assert!(report.call_edges.iter().any(|item| item.resolved_target.as_deref() == Some("example.Demo#refreshHud")));
+        assert!(report
+            .call_edges
+            .iter()
+            .any(|item| item.callee_expression.contains("Event.register")));
+        assert!(report
+            .call_edges
+            .iter()
+            .any(|item| item.resolved_target.as_deref() == Some("example.Demo#refreshHud")));
         assert!(!report.event_hooks.is_empty());
-        assert!(report.feature_evidence.iter().any(|item| item.feature == "HUD / overlay rendering"));
+        assert!(report
+            .feature_evidence
+            .iter()
+            .any(|item| item.feature == "HUD / overlay rendering"));
     }
 
     #[test]
@@ -1026,8 +1207,15 @@ mod tests {
             &mut report,
         );
         resolve_project_calls(&mut report);
-        let edge = report.call_edges.iter().find(|edge| edge.callee_name == "tick").expect("cross-file call edge");
-        assert_eq!(edge.resolved_target.as_deref(), Some("app.util.Helper#tick"));
+        let edge = report
+            .call_edges
+            .iter()
+            .find(|edge| edge.callee_name == "tick")
+            .expect("cross-file call edge");
+        assert_eq!(
+            edge.resolved_target.as_deref(),
+            Some("app.util.Helper#tick")
+        );
         assert_eq!(edge.argument_count, Some(1));
         assert_eq!(report.dependency_graph.edges.len(), 1);
         assert!(edge.resolution.contains("imported/same-package"));
@@ -1047,7 +1235,11 @@ mod tests {
             &mut report,
         );
         resolve_project_calls(&mut report);
-        let edge = report.call_edges.iter().find(|edge| edge.callee_name == "tick").expect("call edge");
+        let edge = report
+            .call_edges
+            .iter()
+            .find(|edge| edge.callee_name == "tick")
+            .expect("call edge");
         assert!(edge.resolved_target.is_none());
     }
 
@@ -1059,8 +1251,14 @@ mod tests {
             "package example; @Mixin(Target.class) class MixinHud { @Inject(method = \"render\", at = @At(\"HEAD\")) void inject() {} }",
             &mut report,
         );
-        assert!(report.integration_evidence.iter().any(|item| item.kind == "mixin_class_annotation"));
-        assert!(report.integration_evidence.iter().any(|item| item.kind == "mixin_method_annotation"));
+        assert!(report
+            .integration_evidence
+            .iter()
+            .any(|item| item.kind == "mixin_class_annotation"));
+        assert!(report
+            .integration_evidence
+            .iter()
+            .any(|item| item.kind == "mixin_method_annotation"));
     }
 
     #[test]
@@ -1076,12 +1274,29 @@ mod tests {
                 }"#,
             &mut report,
         );
-        let class = report.mixin_evidence.iter().find(|item| item.annotation == "Mixin").expect("Mixin evidence");
-        assert!(class.target_classes.iter().any(|target| target == "net.minecraft.client.gui.Gui"));
-        let inject = report.mixin_evidence.iter().find(|item| item.annotation == "Inject").expect("Inject evidence");
+        let class = report
+            .mixin_evidence
+            .iter()
+            .find(|item| item.annotation == "Mixin")
+            .expect("Mixin evidence");
+        assert!(class
+            .target_classes
+            .iter()
+            .any(|target| target == "net.minecraft.client.gui.Gui"));
+        let inject = report
+            .mixin_evidence
+            .iter()
+            .find(|item| item.annotation == "Inject")
+            .expect("Inject evidence");
         assert_eq!(inject.target_methods, vec!["render", "renderOverlay"]);
-        assert!(inject.injection_points.iter().any(|point| point == "INVOKE"));
-        assert!(inject.at_targets.iter().any(|target| target.contains("Gui;draw()V")));
+        assert!(inject
+            .injection_points
+            .iter()
+            .any(|point| point == "INVOKE"));
+        assert!(inject
+            .at_targets
+            .iter()
+            .any(|target| target.contains("Gui;draw()V")));
         assert_eq!(inject.ordinal, Some(1));
         assert_eq!(inject.shift.as_deref(), Some("At.Shift.AFTER"));
         assert_eq!(inject.cancellable, Some(true));
@@ -1096,9 +1311,20 @@ mod tests {
             &mut report,
         );
         resolve_project_calls(&mut report);
-        assert!(report.event_hooks.iter().any(|hook| hook.callback_references.iter().any(|item| item == "this::onTick")));
-        assert!(report.callback_references.iter().any(|item| item.resolved_target.as_deref() == Some("example.Events#onTick")));
-        assert!(report.dependency_graph.edges.iter().any(|edge| edge.to == "example.Events#onTick" && edge.resolution.contains("callback reference")));
+        assert!(report.event_hooks.iter().any(|hook| hook
+            .callback_references
+            .iter()
+            .any(|item| item == "this::onTick")));
+        assert!(report
+            .callback_references
+            .iter()
+            .any(|item| item.resolved_target.as_deref() == Some("example.Events#onTick")));
+        assert!(report
+            .dependency_graph
+            .edges
+            .iter()
+            .any(|edge| edge.to == "example.Events#onTick"
+                && edge.resolution.contains("callback reference")));
     }
 
     #[test]
