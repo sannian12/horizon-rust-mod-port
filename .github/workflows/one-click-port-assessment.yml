@@ -109,9 +109,14 @@ jobs:
           url = primary["url"]
           if not url.startswith("https://cdn.modrinth.com/"):
               raise SystemExit("Refusing an unexpected download host.")
+          project_metadata = get_json("https://api.modrinth.com/v2/project/" + urllib.parse.quote(project_id, safe=""))
           Path("selected-project.json").write_text(json.dumps({
               "project_id": project_id,
-              "project_title": selected_candidate.get("title") or selected.get("name") or project_id,
+              "project_title": project_metadata.get("title") or selected_candidate.get("title") or selected.get("name") or project_id,
+              "project_license": project_metadata.get("license"),
+              "source_url": project_metadata.get("source_url"),
+              "issues_url": project_metadata.get("issues_url"),
+              "project_url": "https://modrinth.com/mod/" + project_id,
               "version_id": selected["id"],
               "version_number": selected.get("version_number"),
               "version_type": selected.get("version_type"),
@@ -141,6 +146,76 @@ jobs:
 
       - name: Run bounded static inspection
         run: cargo run --release -p horizon-port -- inspect --jar source-mod.jar --output static-inspection.json
+
+      - name: Download public source repository and collect license evidence
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import json, re, urllib.request, zipfile
+          from pathlib import Path
+          selected = json.loads(Path("selected-project.json").read_text(encoding="utf-8"))
+          source_url = selected.get("source_url") or ""
+          status = {"status":"unavailable","source_url":source_url,"reason":"no_public_github_source_url"}
+          repo_info = {}
+          match = re.match(r"^https?://github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:\\.git)?(?:[/?#].*)?$", source_url)
+          if match:
+              owner, repo = match.group(1), match.group(2).removesuffix(".git")
+              headers = {"User-Agent":"horizon-rust-mod-port/0.7","Accept":"application/vnd.github+json"}
+              def get_json(url):
+                  req = urllib.request.Request(url, headers=headers)
+                  with urllib.request.urlopen(req, timeout=30) as response:
+                      return json.load(response)
+              try:
+                  repo_info = get_json(f"https://api.github.com/repos/{owner}/{repo}")
+                  branch = repo_info.get("default_branch", "main")
+                  if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch) or ".." in branch or branch.startswith("/") or branch.endswith("/"):
+                      raise ValueError("Unsafe source default branch name")
+                  url = f"https://codeload.github.com/{owner}/{repo}/zip/refs/heads/{branch}"
+                  request = urllib.request.Request(url, headers={"User-Agent":"horizon-rust-mod-port/0.7"})
+                  total = 0
+                  with urllib.request.urlopen(request, timeout=60) as response, open("source-repository.zip", "wb") as output:
+                      while True:
+                          chunk = response.read(1024 * 1024)
+                          if not chunk: break
+                          total += len(chunk)
+                          if total > 100 * 1024 * 1024: raise ValueError("Source archive exceeds 100 MiB safety limit")
+                          output.write(chunk)
+                  with zipfile.ZipFile("source-repository.zip") as archive:
+                      bad = archive.testzip()
+                      if bad: raise ValueError("Source ZIP integrity check failed at " + bad)
+                      license_texts = []
+                      dependency_files = []
+                      for name in archive.namelist():
+                          base = name.rsplit("/", 1)[-1].lower()
+                          if base in ("license", "license.txt", "license.md", "copying", "notice", "notice.txt", "license.rst"):
+                              try:
+                                  raw = archive.read(name)[:65536]
+                                  license_texts.append({"path":name,"truncated":len(archive.read(name)) > 65536,"text":raw.decode("utf-8",errors="replace")})
+                              except Exception: pass
+                          if base in ("fabric.mod.json","quilt.mod.json","mods.toml","neoforge.mods.toml","pom.xml","build.gradle","build.gradle.kts","gradle.properties","libs.versions.toml"):
+                              try:
+                                  raw = archive.read(name)[:65536]
+                                  dependency_files.append({"path":name,"truncated":len(archive.read(name)) > 65536,"content":raw.decode("utf-8",errors="replace")})
+                              except Exception: pass
+                  Path("source-license-evidence.json").write_text(json.dumps(license_texts,indent=2),encoding="utf-8")
+                  Path("source-dependency-evidence.json").write_text(json.dumps(dependency_files,indent=2),encoding="utf-8")
+                  status = {"status":"downloaded","source_url":source_url,"repository":repo_info.get("html_url"),"default_branch":branch,"archive_bytes":total,"license_files_found":len(license_texts),"dependency_files_found":len(dependency_files),"tree_truncated":False}
+              except Exception as error:
+                  status = {"status":"failed","source_url":source_url,"reason":str(error)}
+          Path("source-repository-status.json").write_text(json.dumps(status,indent=2),encoding="utf-8")
+          Path("source-repository.json").write_text(json.dumps(repo_info,indent=2),encoding="utf-8")
+          print(json.dumps(status,indent=2))
+          PY
+
+      - name: Analyze Java source repository with Rust AST engine
+        continue-on-error: true
+        run: |
+          if [ -s source-repository.zip ]; then
+            cargo run --release -p horizon-port -- inspect --jar source-repository.zip --output source-analysis.json
+          else
+            printf '{"java_source_files":[],"java_analysis":{"parsed_source_files":0,"feature_evidence":[],"methods":[],"classes":[]}}\n' > source-analysis.json
+          fi
+
 
       - uses: actions/setup-java@v4
         if: inputs.loader == 'fabric'
