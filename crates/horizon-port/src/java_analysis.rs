@@ -893,6 +893,44 @@ mod tests {
     }
 
     #[test]
+    fn extracts_mixin_targets_injection_points_and_constraints() {
+        let mut report = JavaAnalysis::default();
+        analyze_java_source(
+            "src/example/MixinHud.java",
+            r#"package example;
+                @Mixin(targets = "net.minecraft.client.gui.Gui")
+                class MixinHud {
+                    @Inject(method = {"render", "renderOverlay"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Gui;draw()V", ordinal = 1, shift = At.Shift.AFTER), cancellable = true)
+                    void inject() {}
+                }"#,
+            &mut report,
+        );
+        let class = report.mixin_evidence.iter().find(|item| item.annotation == "Mixin").expect("Mixin evidence");
+        assert!(class.target_classes.iter().any(|target| target == "net.minecraft.client.gui.Gui"));
+        let inject = report.mixin_evidence.iter().find(|item| item.annotation == "Inject").expect("Inject evidence");
+        assert_eq!(inject.target_methods, vec!["render", "renderOverlay"]);
+        assert!(inject.injection_points.iter().any(|point| point == "INVOKE"));
+        assert!(inject.at_targets.iter().any(|target| target.contains("Gui;draw()V")));
+        assert_eq!(inject.ordinal, Some(1));
+        assert_eq!(inject.shift.as_deref(), Some("At.Shift.AFTER"));
+        assert_eq!(inject.cancellable, Some(true));
+    }
+
+    #[test]
+    fn records_event_callback_references_in_dependency_graph() {
+        let mut report = JavaAnalysis::default();
+        analyze_java_source(
+            "src/example/Events.java",
+            "package example; class Events { void init() { Event.register(this::onTick); } void onTick() {} }",
+            &mut report,
+        );
+        resolve_project_calls(&mut report);
+        assert!(report.event_hooks.iter().any(|hook| hook.callback_references.iter().any(|item| item == "this::onTick")));
+        assert!(report.callback_references.iter().any(|item| item.resolved_target.as_deref() == Some("example.Events#onTick")));
+        assert!(report.dependency_graph.edges.iter().any(|edge| edge.to == "example.Events#onTick" && edge.resolution.contains("callback reference")));
+    }
+
+    #[test]
     fn reports_invalid_java_without_panicking() {
         let mut report = JavaAnalysis::default();
         analyze_java_source("Broken.java", "class { this is not Java", &mut report);
@@ -1652,6 +1690,20 @@ mod tests {
     values
 }
 
+fn named_value_token(arguments: &str, key: &str) -> Option<String> {
+    arguments.split(|ch: char| ch == ',' || ch == ')').find_map(|part| {
+        let value = part.trim().strip_prefix(key)?.trim().strip_prefix('=')?.trim();
+        if value.is_empty() { None } else { Some(value.trim_matches('"').to_string()) }
+    })
+}
+
+fn first_string_literal(arguments: &str) -> Option<String> {
+    let start = arguments.find('"')? + 1;
+    let rest = &arguments[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
 fn numeric_argument(arguments: &str, key: &str) -> Option<i64> {
     arguments.split(|ch: char| ch == ',' || ch == ')')
         .find_map(|part| part.trim().strip_prefix(key).and_then(|v| v.trim().strip_prefix('='))?.trim().parse().ok())
@@ -1675,10 +1727,12 @@ fn build_mixin_evidence(path: &str, owner: &str, member: &str, raw_modifiers: &s
         let mut shift = None;
         for (nested_name, nested_args) in annotation_invocations(&arguments) {
             if nested_name.rsplit('.').next() == Some("At") {
-                injection_points.extend(named_string_values(&nested_args, "value"));
+                let mut points = named_string_values(&nested_args, "value");
+                if points.is_empty() { points.extend(first_string_literal(&nested_args)); }
+                injection_points.extend(points);
                 at_targets.extend(named_string_values(&nested_args, "target"));
                 ordinal = ordinal.or_else(|| numeric_argument(&nested_args, "ordinal"));
-                shift = shift.or_else(|| named_string_values(&nested_args, "shift").into_iter().next());
+                shift = shift.or_else(|| named_value_token(&nested_args, "shift"));
             }
         }
         let mut target_classes = named_string_values(&arguments, "targets");
