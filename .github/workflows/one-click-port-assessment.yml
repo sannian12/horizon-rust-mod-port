@@ -366,7 +366,7 @@ jobs:
           timeout 180s docker run --rm --network none --read-only \
             --tmpfs /tmp:rw,nosuid,nodev,size=1g \
             --mount "type=bind,src=$PWD/mc-server,dst=/work" --workdir /work \
-            --memory=6g --cpus=2 --pids-limit=512 --cap-drop=ALL \
+            --memory=5g --cpus=2 --pids-limit=512 --cap-drop=ALL \
             --security-opt=no-new-privileges --user 1001:1001 \
             "eclipse-temurin:${JAVA_MAJOR}-jre" \
             java -Xms1G -Xmx4G \
