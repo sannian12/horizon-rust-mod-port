@@ -59,6 +59,7 @@ pub struct CallEdge {
     pub source_file: String,
     pub caller: String,
     pub callee_name: String,
+    pub receiver: Option<String>,
     pub callee_expression: String,
     pub resolved_target: Option<String>,
     pub resolution: String,
@@ -223,6 +224,7 @@ fn walk_ast(
     if kind == "method_invocation" && output.call_edges.len() < MAX_CALL_EDGES_TOTAL {
         let name = field_text(node, "name", source).unwrap_or("<unknown>");
         let expression = node_text(node, source).trim().to_string();
+        let receiver = field_text(node, "object", source).map(str::to_string);
         let event_like = is_event_like(name, &expression);
         let line = node.start_position().row + 1;
         let caller = if next_method.is_empty() {
@@ -234,6 +236,7 @@ fn walk_ast(
             source_file: path.to_string(),
             caller: caller.clone(),
             callee_name: name.to_string(),
+            receiver,
             callee_expression: expression,
             resolved_target: None,
             resolution: "unresolved; expression-only static edge".to_string(),
@@ -278,6 +281,13 @@ fn walk_ast(
 fn resolve_same_file_calls(output: &mut JavaAnalysis, method_start: usize, call_start: usize) {
     let methods = &output.methods[method_start..];
     for edge in &mut output.call_edges[call_start..] {
+        if edge
+            .receiver
+            .as_deref()
+            .is_some_and(|receiver| receiver != "this" && receiver != "super")
+        {
+            continue;
+        }
         let mut candidates = methods
             .iter()
             .filter(|method| method.name == edge.callee_name);
