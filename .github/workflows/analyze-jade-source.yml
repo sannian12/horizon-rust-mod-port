@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: Jade source branch or tag
+        description: Jade source branch (for example 26.3-fabric)
         required: true
         default: 26.3-fabric
         type: string
@@ -27,7 +27,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Validate source ref and download official Jade source
         env:
-          SOURCE_REF: ${{ inputs.source_ref }}
+          SOURCE_REF: ${{ inputs.source_ref || '26.3-fabric' }}
         run: |
           set -euo pipefail
           if [[ ! "$SOURCE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
