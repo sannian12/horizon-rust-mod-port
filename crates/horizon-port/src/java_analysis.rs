@@ -639,7 +639,13 @@ fn walk_ast(
             .find(|child| child.kind() == "modifiers")
         {
             let member = field_text(node, "declarator", source).unwrap_or("<field>");
-            build_mixin_evidence(path, &next_owner, member, node_text(modifiers, source), output);
+            build_mixin_evidence(
+                path,
+                &next_owner,
+                member,
+                node_text(modifiers, source),
+                output,
+            );
         }
     }
 
@@ -1314,7 +1320,10 @@ mod tests {
         assert_eq!(inject.ordinal, Some(1));
         assert_eq!(inject.shift.as_deref(), Some("At.Shift.AFTER"));
         assert_eq!(inject.cancellable, Some(true));
-        assert!(report.mixin_evidence.iter().any(|item| item.annotation == "Shadow"));
+        assert!(report
+            .mixin_evidence
+            .iter()
+            .any(|item| item.annotation == "Shadow"));
     }
 
     #[test]
