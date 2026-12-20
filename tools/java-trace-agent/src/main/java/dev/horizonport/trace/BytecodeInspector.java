@@ -174,7 +174,7 @@ public final class BytecodeInspector {
             field.addProperty("name", name);
             field.addProperty("descriptor", descriptor);
             field.addProperty("access", access);
-            fieldDeclarations.add(field);
+            if (fieldDeclarations.size() < MAX_EDGES) fieldDeclarations.add(field);
             return null;
         }
 
@@ -214,6 +214,18 @@ public final class BytecodeInspector {
                     edge.addProperty("field", fieldName);
                     edge.addProperty("descriptor", fieldDescriptor);
                     if (fieldAccesses.size() < MAX_EDGES) fieldAccesses.add(edge);
+                }
+                @Override public void visitInvokeDynamicInsn(String dynamicName, String dynamicDescriptor, org.objectweb.asm.Handle bootstrap, Object... arguments) {
+                    JsonObject edge = new JsonObject();
+                    edge.addProperty("caller_owner", owner);
+                    edge.addProperty("caller_method", name);
+                    edge.addProperty("kind", "invokedynamic");
+                    edge.addProperty("dynamic_name", dynamicName);
+                    edge.addProperty("dynamic_descriptor", dynamicDescriptor);
+                    edge.addProperty("bootstrap_owner", bootstrap.getOwner());
+                    edge.addProperty("bootstrap_method", bootstrap.getName());
+                    edge.addProperty("bootstrap_descriptor", bootstrap.getDesc());
+                    if (calls.size() < MAX_EDGES) calls.add(edge);
                 }
             };
         }
