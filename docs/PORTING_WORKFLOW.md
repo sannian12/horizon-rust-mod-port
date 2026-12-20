@@ -1,7 +1,9 @@
 # Porting workflow
 
 ## 1. Discover
-Run the Search Java mods workflow to query Modrinth. Download its JSON artifact, then manually select a project and exact version.
+Run the one-click workflow with a Modrinth query or an exact project ID. Search results are ranked by Modrinth relevance score, with follows and downloads used only as tie-breakers. The workflow checks candidates in that order and selects the first one with a published version matching the exact Minecraft version and loader. Review `candidate-ranking.json` and `selected-project.json` in the handoff to see the ranking and why that project was selected. Supplying an exact project ID bypasses search ranking.
+
+The separate Search Java mods workflow remains useful when you want to inspect results and choose a project manually before running the inspection workflow.
 
 ## 2. Inspect
 Run Inspect selected mod with the exact project ID and version ID. The workflow verifies the version belongs to that project, downloads its primary file, and inspects archive paths. The Rust CLI extracts common loader metadata files with a 64 KiB per-file cap. It does not execute Java bytecode, Gradle, Maven, or embedded scripts.
