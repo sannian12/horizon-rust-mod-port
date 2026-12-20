@@ -397,6 +397,16 @@ jobs:
           trace = Path("runtime-trace.jsonl")
           if not trace.exists():
               trace.write_text("", encoding="utf-8")
+          defaults = {
+              "source-analysis.json": {"java_source_files": [], "java_analysis": {"parsed_source_files": 0, "feature_evidence": [], "methods": [], "classes": [], "call_edges": [], "event_hooks": []}},
+              "source-repository-status.json": {"status": "unavailable"},
+              "source-repository.json": {},
+              "source-license-evidence.json": [],
+              "source-dependency-evidence.json": []
+          }
+          for filename, value in defaults.items():
+              path = Path(filename)
+              if not path.exists(): path.write_text(json.dumps(value, indent=2), encoding="utf-8")
           PY
 
       - name: Generate official Horizon Rust scaffold
