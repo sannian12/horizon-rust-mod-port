@@ -341,7 +341,7 @@ fn first_string_literal(arguments: &str) -> Option<String> {
 
 fn numeric_argument(arguments: &str, key: &str) -> Option<i64> {
     arguments
-        .split(|ch: char| ch == ',' || ch == ')')
+        .split([',', ')'])
         .find_map(|part| {
             part.trim()
                 .strip_prefix(key)
@@ -354,7 +354,7 @@ fn numeric_argument(arguments: &str, key: &str) -> Option<i64> {
 
 fn boolean_argument(arguments: &str, key: &str) -> Option<bool> {
     arguments
-        .split(|ch: char| ch == ',' || ch == ')')
+        .split([',', ')'])
         .find_map(|part| {
             part.trim()
                 .strip_prefix(key)
