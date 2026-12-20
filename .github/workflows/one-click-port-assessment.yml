@@ -505,8 +505,9 @@ jobs:
           hmc.files.mc=$PWD/.minecraft
           hmc.jline.enabled=false
           hmc.launcher.crash-report-watcher=true
-          hmc.assets.dummy=false
+          hmc.assets.dummy=true
           EOF
+          export HMC_FILES_LOCATION="$PWD/HeadlessMC"
           echo "HMC_FILES_LOCATION=$PWD/HeadlessMC" >> "$GITHUB_ENV"
           java -jar headlessmc.jar version install "$LOADER" "$MC_VERSION"
           cp source-mod.jar run/mods/source-mod.jar
@@ -827,7 +828,7 @@ jobs:
               "Downloaded Java bytecode is executed only in a disposable Docker container with no network, no Linux capabilities, bounded memory/CPU and no repository write token; build scripts are not executed.",
               "Static metadata and AST evidence are heuristics, not proof of portability or complete semantics.",
               "The generated Rust project is an official scaffold, not an automatic Java-to-Rust translation.",
-              "The optional client smoke stage boots a real client and test world in a network-isolated container, but does not exercise arbitrary mod-specific gameplay actions.",
+              "The optional client smoke stage boots a real client and test world in a network-isolated container, but does not exercise arbitrary mod-specific gameplay actions. It provisions direct required Modrinth dependencies only; transitive and non-Modrinth dependencies still need review.",
               "No .hmod is emitted until a real feature implementation passes the official package checks."
             ]
           }
