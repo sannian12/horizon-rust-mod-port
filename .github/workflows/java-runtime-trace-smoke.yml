@@ -1,0 +1,44 @@
+name: Java runtime trace agent smoke test
+
+on:
+  push:
+    paths:
+      - "tools/java-trace-agent/**"
+      - ".github/workflows/java-runtime-trace-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  agent-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Build shaded Java agent
+        working-directory: tools/java-trace-agent
+        run: mvn --batch-mode --no-transfer-progress package
+      - name: Run instrumented fixture in headless JVM
+        working-directory: tools/java-trace-agent
+        run: |
+          set -euo pipefail
+          mkdir -p target/fixture-classes
+          javac -d target/fixture-classes src/test/java/dev/horizonport/fixture/TraceFixture.java
+          java -javaagent:target/java-trace-agent.jar=out=target/fixture-trace.jsonl \
+            -cp target/fixture-classes dev.horizonport.fixture.TraceFixture
+          test -s target/fixture-trace.jsonl
+          grep -q '"event":"enter"' target/fixture-trace.jsonl
+          grep -q '"class":"dev/horizonport/fixture/TraceFixture"' target/fixture-trace.jsonl
+          echo "Captured $(wc -l < target/fixture-trace.jsonl) trace events"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: java-runtime-trace-agent-smoke
+          path: tools/java-trace-agent/target/fixture-trace.jsonl
+          if-no-files-found: error
+          retention-days: 14
