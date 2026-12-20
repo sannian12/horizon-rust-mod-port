@@ -1,27 +1,48 @@
-# Static analysis report contract
+# Static analysis and migration preparation
 
-The `horizon-port inspect` command reads a JAR as a ZIP archive. It never loads Java classes, runs embedded scripts, invokes Gradle/Maven, or executes code from the downloaded artifact.
+The `horizon-port inspect` command performs bounded, non-executing ZIP/JAR inspection.
 
-## Current report fields
+## Report contents
 
-- `input_file`: inspected local artifact path.
-- `archive_entry_count` and `archive_entries`: archive inventory, bounded by the entry-count safety limit.
-- `metadata`: recognized loader metadata (Fabric, Quilt, Forge, NeoForge and legacy Forge), including bounded raw text.
-- `license_hints`: declarations visible in recognized metadata. These are hints only, not proof of licensing rights.
-- `dependency_hints`: dependency declarations visible in recognized metadata. Transitive dependencies and loader-specific semantics still require review.
-- `license_status` and `porting_warning`: explicit warnings against treating missing or partial metadata as permission to port.
+- Recognized loader metadata: Fabric, Quilt, Forge, NeoForge and legacy Forge.
+- Best-effort nested metadata hints for licenses, dependencies and entrypoints.
+- A bounded inventory of embedded Java source paths and compiled class paths.
+- Common bundled license/notice filenames.
+- Explicit warnings that metadata is not a complete license audit or dependency graph.
 
-Each recognized metadata file is capped at 64 KiB. A truncated file must be reviewed from the original source repository before migration.
+The inspector never executes Java bytecode, embedded scripts, Gradle/Maven tasks, or downloaded dependencies. Metadata is capped at 64 KiB per file; archive entries are capped at 100,000; source/class inventories are capped at 20,000 paths each.
 
-## Next analyzer milestones
+## Source repository audit
 
-1. Parse each loader's metadata schema into normalized IDs, version constraints, entrypoints, dependencies, and license identifiers.
-2. Resolve dependency IDs against the selected source platform without downloading or executing dependencies automatically.
-3. Inspect source repository license files and preserve copyright notices.
-4. Inventory assets and data separately from executable Java behavior.
-5. Produce a feature inventory with a status for each feature: reusable content, Rust API mapping available, manual implementation required, or unsupported.
-6. Generate a Rust scaffold only after the target Horizon build and SDK have been selected.
+Run **Audit source license and Java inventory** with a Modrinth project ID. When a public GitHub source URL is available, it inventories Java source paths and common license/notice filenames. It records the project's declared license and source URL.
 
-## Important limitation
+This is not a legal determination. A license filename alone is not the license text or proof that the desired port is permitted. Manually review the complete license, notices, attribution, non-commercial/share-alike clauses, and bundled/transitive dependencies.
 
-The current dependency and license fields are best-effort hints from metadata. They are not a complete legal review, a complete dependency graph, or a Java-to-Rust converter.
+## Generate a Horizon Rust project
+
+Install the official tool first:
+
+```sh
+cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
+```
+
+Then invoke the wrapper:
+
+```sh
+horizon-port scaffold --name example_port --kind native --output-dir ./generated
+# or
+horizon-port scaffold --name example_port --kind wasm --output-dir ./generated
+```
+
+The command invokes `cargo horizon-mod new` directly without a shell. The official generator owns the manifest and SDK template; this project deliberately does not invent Horizon API calls or package manifest fields. Review the generated project's exact pinned Horizon build and SDK before implementing code.
+
+## Porting classification
+
+Every feature should be tracked as one of:
+
+- `content_reusable`: data/assets may be reused after license review.
+- `native_mapping_available`: a documented Horizon native API mapping exists.
+- `manual_reimplementation`: behavior must be rewritten in Rust.
+- `unsupported`: no compatible target API is known.
+
+Java class names and entrypoint metadata are only clues. They do not reveal complete runtime behavior. A feature-level source review and tests remain necessary.
