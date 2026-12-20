@@ -488,6 +488,7 @@ jobs:
           if service_entries: risk_flags.append("java_service_loader_extensions_present")
           if not inspection.get("java_source_files"): risk_flags.append("no_embedded_java_sources_in_downloaded_archive")
           risk_label = ", ".join(risk_flags) if risk_flags else "none detected"
+          feature_lines = ["- {}: {} static evidence hits".format(item.get("feature"), item.get("evidence_count")) for item in feature_evidence]
           report = {
             "project": selected,
             "target": {"minecraft_version": os.environ["MC_VERSION"], "source_loader": os.environ["LOADER"], "horizon_template": os.environ["RUST_TARGET"]},
@@ -551,14 +552,21 @@ jobs:
             f"- Project: {selected.get('project_title')} ({selected.get('project_id')})",
             f"- Version: {selected.get('version_number')} / {selected.get('version_id')}",
             f"- Target: Minecraft {os.environ['MC_VERSION']} / {os.environ['LOADER']}",
-            f"- Java source files in archive: {len(inspection.get('java_source_files', []))}",
-            f"- Compiled class files: {len(inspection.get('compiled_class_files', []))}",
+            f"- Java source files in downloaded JAR: {len(inspection.get('java_source_files', []))}",
+            f"- Public source repository: {source_status.get('status')}",
+            f"- Java source files parsed: {source_java_analysis.get('parsed_source_files', 0)} / {len(source_java_files)}",
+            f"- AST classes / methods / call edges: {len(source_java_analysis.get('classes', []))} / {len(source_java_analysis.get('methods', []))} / {len(source_java_analysis.get('call_edges', []))}",
+            f"- Bytecode classes / methods / call edges: {bytecode_analysis.get('class_count', 0)} / {bytecode_analysis.get('method_count', 0)} / {bytecode_analysis.get('method_call_edges', 0)}",
+            f"- Source license files / dependency manifests: {len(source_license_evidence)} / {len(source_dependency_evidence)}",
             "- License gate: MANUAL REVIEW REQUIRED",
             f"- Portability preflight: {portability}",
             f"- Static risk flags: {risk_label}",
             f"- Dynamic analysis: {trace_label} ({trace_events} trace events)",
             "- Rust output: OFFICIAL SCAFFOLD ONLY",
             "- Importable .hmod: NO",
+            "",
+            "## Detected feature evidence (heuristic)",
+            *(feature_lines if feature_lines else ["- No source AST feature evidence available."]),
             "",
             "## Required work",
             *[f"- {item}" for item in report["required_next_steps"]],
