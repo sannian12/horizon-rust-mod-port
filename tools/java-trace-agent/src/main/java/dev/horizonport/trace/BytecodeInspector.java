@@ -100,7 +100,10 @@ public final class BytecodeInspector {
                 }
                 if (entry.isDirectory()) continue;
                 String name = entry.getName();
-                if (name.startsWith("META-INF/versions/")) continue;
+                if (name.startsWith("META-INF/versions/")) {
+                    if (readEntry(zip, 16 * 1024 * 1024, state) == null && state.truncated) break;
+                    continue;
+                }
                 if (name.endsWith(".class")) {
                     if (state.classes.size() >= MAX_CLASSES || state.classBytes >= MAX_TOTAL_CLASS_BYTES
                         || (entry.getSize() > MAX_CLASS_BYTES)) {
@@ -145,6 +148,8 @@ public final class BytecodeInspector {
                         item.addProperty("error", error.getClass().getName());
                         if (state.archiveErrors.size() < 2_000) state.archiveErrors.add(item);
                     }
+                } else {
+                    if (readEntry(zip, 16 * 1024 * 1024, state) == null && state.truncated) break;
                 }
                 if (state.truncated || state.methods.size() >= MAX_METHODS
                     || state.calls.size() >= MAX_EDGES) break;
@@ -159,7 +164,7 @@ public final class BytecodeInspector {
         while ((count = input.read(chunk)) != -1) {
             state.expandedBytes += count;
             if (state.expandedBytes > MAX_TOTAL_EXPANDED_BYTES || buffer.size() + count > limit) {
-                state.truncated = state.expandedBytes > MAX_TOTAL_EXPANDED_BYTES;
+                state.truncated = true;
                 return null;
             }
             buffer.write(chunk, 0, count);
