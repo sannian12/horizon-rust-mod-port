@@ -15,4 +15,6 @@ clap.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tree-sitter.workspace = true
+tree-sitter-java.workspace = true
 zip.workspace = true
