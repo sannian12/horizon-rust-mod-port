@@ -99,9 +99,7 @@ fn annotation_hints(node: Node<'_>, source: &str) -> Vec<String> {
                 .filter(|part| part.starts_with('@'))
             {
                 let cleaned = token
-                    .trim_matches(|c: char| {
-                        !c.is_ascii_alphanumeric() && c != '_' && c != '.'
-                    });
+                    .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.');
                 if !cleaned.is_empty() {
                     annotations.push(cleaned.to_string());
                 }
@@ -246,9 +244,7 @@ fn walk_ast(
                 owner: next_owner.clone(),
                 method: caller,
                 line,
-                reason: format!(
-                    "method invocation resembles event/listener registration: {name}"
-                ),
+                reason: format!("method invocation resembles event/listener registration: {name}"),
             });
         }
     }
@@ -297,11 +293,25 @@ fn feature_patterns() -> &'static [(&'static str, &'static [&'static str])] {
     &[
         (
             "HUD / overlay rendering",
-            &["render", "overlay", "hud", "tooltip", "screen", "drawcontext"],
+            &[
+                "render",
+                "overlay",
+                "hud",
+                "tooltip",
+                "screen",
+                "drawcontext",
+            ],
         ),
         (
             "Block / world inspection",
-            &["blockstate", "blockentity", "level", "world", "blockpos", "raycast"],
+            &[
+                "blockstate",
+                "blockentity",
+                "level",
+                "world",
+                "blockpos",
+                "raycast",
+            ],
         ),
         (
             "Entity inspection",
