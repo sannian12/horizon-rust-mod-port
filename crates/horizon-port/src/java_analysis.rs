@@ -267,7 +267,9 @@ fn walk_ast(
     if matches!(kind, "marker_annotation" | "annotation") {
         let annotation = node_text(node, source);
         let lower = annotation.to_ascii_lowercase();
-        if (lower.contains("subscribe") || lower.contains("event") || lower.contains("callback"))\n            && output.event_hooks.len() < MAX_EVENT_HOOKS\n        {
+        if (lower.contains("subscribe") || lower.contains("event") || lower.contains("callback"))
+            && output.event_hooks.len() < MAX_EVENT_HOOKS
+        {
             output.event_hooks.push(EventHook {
                 source_file: path.to_string(),
                 owner: next_owner.clone(),
