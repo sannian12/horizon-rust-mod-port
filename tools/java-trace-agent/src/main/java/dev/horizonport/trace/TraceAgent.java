@@ -57,6 +57,7 @@ public final class TraceAgent {
         ) {
             if (className == null || ignored.stream().anyMatch(className::startsWith)) return null;
             if (!includes.isEmpty() && includes.stream().noneMatch(className::startsWith)) return null;
+            TraceRecorder.event("class-transform", className, "<transform>", "");
             try {
                 ClassReader reader = new ClassReader(classfileBuffer);
                 ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS) {
