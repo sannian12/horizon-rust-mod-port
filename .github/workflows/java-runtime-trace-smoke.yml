@@ -42,6 +42,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: java-runtime-trace-agent-smoke
-          path: |\n            tools/java-trace-agent/target/fixture-trace.jsonl\n            tools/java-trace-agent/target/fixture-bytecode.json
+          path: |
+            tools/java-trace-agent/target/fixture-trace.jsonl
+            tools/java-trace-agent/target/fixture-bytecode.json
           if-no-files-found: error
           retention-days: 14
