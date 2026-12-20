@@ -25,9 +25,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - name: Run tests
+      - name: Generate dependency lockfile\n        run: cargo generate-lockfile\n      - name: Run tests
         run: cargo test --workspace --all-targets
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Build
-        run: cargo build --workspace
+        run: cargo build --workspace --locked
