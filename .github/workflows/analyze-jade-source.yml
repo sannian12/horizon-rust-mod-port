@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: jade-source-analysis-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -30,7 +34,7 @@ jobs:
           SOURCE_REF: ${{ inputs.source_ref || '26.3-fabric' }}
         run: |
           set -euo pipefail
-          if [[ ! "$SOURCE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+          if [[ ! "$SOURCE_REF" =~ ^[A-Za-z0-9._/-]+$ || "$SOURCE_REF" == *..* || "$SOURCE_REF" == /* || "$SOURCE_REF" == */ ]]; then
             echo "Invalid source ref"
             exit 1
           fi
@@ -46,6 +50,6 @@ jobs:
       - name: Publish analysis report
         uses: actions/upload-artifact@v4
         with:
-          name: jade-${{ inputs.source_ref }}-java-ast-analysis
+          name: jade-${{ inputs.source_ref || '26.3-fabric' }}-java-ast-analysis
           path: jade-ast-analysis.json
           if-no-files-found: error
