@@ -243,7 +243,7 @@ jobs:
           set -euo pipefail
           export HORIZON_PROBE_MARKER="$GITHUB_WORKSPACE/horizon-client-hook.marker"
           rm -f "$HORIZON_PROBE_MARKER"
-          xvfb-run -a -s "-screen 0 1280x720x24" bash -euo pipefail -c '
+          xvfb-run -a -s "-screen 0 1280x720x24" bash -euo pipefail -s <<'BASH'
             (
               for attempt in $(seq 1 120); do
                 if [ -s "$HORIZON_PROBE_MARKER" ]; then
@@ -272,7 +272,7 @@ jobs:
             fi
             test -s "$GITHUB_WORKSPACE/horizon-client-probe.png"
             echo "Horizon 26.3 client hook executed and a HUD screenshot was captured."
-          '
+          BASH
 
       - name: Upload client runtime evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
