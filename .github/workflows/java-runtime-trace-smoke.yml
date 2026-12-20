@@ -34,11 +34,19 @@ jobs:
             -cp target/fixture-classes dev.horizonport.fixture.TraceFixture
           test -s target/fixture-trace.jsonl
           grep -q '"event":"enter"' target/fixture-trace.jsonl
+          grep -q '"event":"class-transform"' target/fixture-trace.jsonl
           grep -q '"class":"dev/horizonport/fixture/TraceFixture"' target/fixture-trace.jsonl
           echo "Captured $(wc -l < target/fixture-trace.jsonl) trace events"
           jar --create --file target/fixture.jar -C target/fixture-classes .
           java -cp target/java-trace-agent.jar dev.horizonport.trace.BytecodeInspector target/fixture.jar target/fixture-bytecode.json
           grep -q '"target_method": "helper"' target/fixture-bytecode.json
+          mkdir -p target/nested-classes
+          javac -d target/nested-classes src/test/java/dev/horizonport/fixture/NestedFixture.java
+          jar --create --file target/nested.jar -C target/nested-classes .
+          jar --create --file target/fixture-with-nested.jar -C target/fixture-classes . -C target nested.jar
+          java -cp target/java-trace-agent.jar dev.horizonport.trace.BytecodeInspector target/fixture-with-nested.jar target/nested-bytecode.json
+          grep -q '"nested_archive_count": 1' target/nested-bytecode.json
+          grep -q 'NestedFixture' target/nested-bytecode.json
       - uses: actions/upload-artifact@v4
         with:
           name: java-runtime-trace-agent-smoke
