@@ -63,28 +63,37 @@ jobs:
                   return json.load(response)
 
           project_id = os.environ.get("PROJECT_ID", "").strip()
-          if not project_id:
+          if project_id:
+              candidates = [{"project_id": project_id, "title": project_id}]
+          else:
               params = urllib.parse.urlencode({
                   "query": os.environ["QUERY"],
-                  "limit": "20",
+                  "limit": "50",
                   "facets": json.dumps([["project_type:mod"]], separators=(",", ":"))
               })
               result = get_json("https://api.modrinth.com/v2/search?" + params)
               hits = result.get("hits", [])
               if not hits:
                   raise SystemExit("No Modrinth projects matched this query.")
-              project_id = hits[0]["project_id"]
               Path("search-results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+              candidates = hits
 
           params = urllib.parse.urlencode({
               "game_versions": json.dumps([os.environ["MC_VERSION"]], separators=(",", ":")),
               "loaders": json.dumps([os.environ["LOADER"]], separators=(",", ":"))
           })
-          versions = get_json(f"https://api.modrinth.com/v2/project/{urllib.parse.quote(project_id, safe='')}/version?" + params)
-          if not versions:
-              raise SystemExit("No published version matches the selected Minecraft version and loader.")
-          versions.sort(key=lambda item: (item.get("version_type") == "release", item.get("date_published", "")), reverse=True)
-          selected = versions[0]
+          selected = None
+          project_id = None
+          for candidate in candidates:
+              candidate_id = candidate["project_id"]
+              versions = get_json(f"https://api.modrinth.com/v2/project/{urllib.parse.quote(candidate_id, safe='')}/version?" + params)
+              if versions:
+                  versions.sort(key=lambda item: (item.get("version_type") == "release", item.get("date_published", "")), reverse=True)
+                  selected = versions[0]
+                  project_id = candidate_id
+                  break
+          if selected is None:
+              raise SystemExit("No search result has a published version for the selected Minecraft version and loader.")
           files = selected.get("files", [])
           primary = next((item for item in files if item.get("primary")), files[0] if files else None)
           if not primary or not primary.get("url"):
