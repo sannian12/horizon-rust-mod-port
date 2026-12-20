@@ -1,43 +1,59 @@
 # Horizon Rust Mod Port
 
-A Rust-first toolkit for discovering Java Minecraft mods, inspecting their source artifacts, and preparing a documented Rust port for Horizon.
+A Rust-first discovery, analysis and reimplementation toolkit for bringing permitted Minecraft Java-mod functionality to Horizon.
 
-> **Important:** This project does not mechanically translate arbitrary Java bytecode into equivalent Rust. Java artifacts are treated as inputs for discovery and inspection only. Runtime behavior must be reimplemented against the supported Horizon Rust SDK/API. Features that cannot yet be mapped are recorded as unsupported or pending.
+> This project does not mechanically translate arbitrary Java bytecode into equivalent Rust. Java JARs are untrusted source artifacts for static inspection only. Runtime behavior must be deliberately reimplemented against Horizon's Rust mod API, then built and checked with the official Horizon toolchain.
 
 ## Current status
 
-This repository starts with a safe discovery-and-inspection MVP:
+- [x] Modrinth project search workflow.
+- [x] Selected-version download and static JAR inspection workflow.
+- [x] Rust CLI for search and bounded metadata extraction.
+- [x] Rust unit tests for common loader metadata recognition.
+- [ ] CI validation and official Horizon package smoke test.
+- [ ] License/dependency/source analysis and feature inventory.
+- [ ] Rust code-port scaffolding against a pinned Horizon SDK.
+- [ ] Feature-by-feature reimplementation, runtime tests and final package validation.
 
-1. Search Modrinth for Java/Forge/Fabric/Quilt projects.
-2. Export search results as a JSON artifact for human selection.
-3. Inspect a selected Modrinth project version and download its JAR as an input artifact.
-4. Record metadata and archive entries without executing Java classes or build scripts.
+## Horizon compatibility
 
-CurseForge search is planned and requires a user-provided `CURSEFORGE_API_KEY` GitHub Actions secret. GitHub-hosted source projects can be inspected in a later stage.
+Horizon uses `.hmod` packages for content, native Rust and WebAssembly mods. Java Forge/Fabric/NeoForge JARs do not run directly on Horizon. Assets and declarative data may be reusable; Java behavior must be reimplemented using the Horizon Rust API.
+
+See [docs/HORIZON_TARGET.md](docs/HORIZON_TARGET.md) for the verified package workflow and [docs/PORTING_WORKFLOW.md](docs/PORTING_WORKFLOW.md) for the staged process.
 
 ## Repository layout
 
-- `crates/horizon-port`: Rust command-line application.
-- `.github/workflows/search-java-mod.yml`: search workflow.
-- `.github/workflows/inspect-selected-mod.yml`: selected-version inspection workflow.
-- `docs/PORTING_WORKFLOW.md`: porting process and safety notes.
+- `crates/horizon-port`: Rust discovery and inspection CLI.
+- `.github/workflows/search-java-mod.yml`: Modrinth search.
+- `.github/workflows/inspect-selected-mod.yml`: selected version inspection.
+- `.github/workflows/ci.yml`: Rust format, test and build checks.
+- `.github/workflows/horizon-package-smoke.yml`: official content-package smoke test.
+- `docs/`: porting, safety and Horizon integration notes.
 
 ## Local development
 
-Requires a stable Rust toolchain.
+The discovery CLI uses a stable Rust toolchain:
 
 ```sh
-cargo build --workspace
+cargo fmt --all -- --check
 cargo test --workspace
+cargo build --workspace
 cargo run -p horizon-port -- --help
 ```
 
-## GitHub Actions workflow
+## Search and select
 
-Run **Search Java mods** from the Actions tab and provide a query. Download the generated `mod-search-results` artifact, choose a project and version, then run **Inspect selected mod** with the exact Modrinth project ID and version ID.
+Run **Search Java mods** from GitHub Actions and provide a query. Download the `mod-search-results` artifact, choose a project and exact version, then run **Inspect selected mod** with the project ID and version ID.
 
-GitHub's `workflow_dispatch` inputs do not populate a live dropdown from an API response, so this MVP uses a two-run search-then-select process.
+GitHub's `workflow_dispatch` inputs cannot populate a live dropdown from a previous API response, so the current workflow uses two runs: search first, select second.
 
-## Horizon output
+## Important limitations
 
-The MVP does not claim to produce a valid `.hmod` yet. A real package build must be wired to the exact Horizon SDK/toolchain version and its documented manifest, ABI, and packaging commands. Until that contract is verified, the CLI produces inspection and port-planning data only.
+- CurseForge search is not yet implemented; it requires a user-provided API key stored as a GitHub Actions secret.
+- Static inspection does not prove behavioral compatibility.
+- The official Horizon toolchain is required for a valid `.hmod`; this repository must not invent manifest fields or SDK APIs.
+- Native code is trusted code, not sandboxed. WASM is sandboxed but may not expose every API.
+
+## License
+
+The tooling in this repository is MIT-licensed. This does not change the license of any third-party mod selected for porting; each source project must be reviewed separately.
