@@ -634,10 +634,10 @@ fn walk_ast(
 
     if kind == "field_declaration" {
         let mut modifier_cursor = node.walk();
-        if let Some(modifiers) = node
+        let modifiers = node
             .children(&mut modifier_cursor)
-            .find(|child| child.kind() == "modifiers")
-        {
+            .find(|child| child.kind() == "modifiers");
+        if let Some(modifiers) = modifiers {
             let member = field_text(node, "declarator", source).unwrap_or("<field>");
             build_mixin_evidence(
                 path,
