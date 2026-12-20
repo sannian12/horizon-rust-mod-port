@@ -10,8 +10,8 @@ A Rust-first discovery, analysis and reimplementation toolkit for bringing permi
 - [x] Selected-version download and static JAR inspection workflow.
 - [x] Rust CLI for search and bounded metadata extraction (64 KiB per metadata file; archive entry limit).
 - [x] Rust unit tests for common loader metadata recognition.
-- [x] CI workflow for Rust formatting, tests and build (first run still needs confirmation).\n- [x] Official Horizon content-package smoke-test workflow added (first run still needs confirmation).
-- [ ] License/dependency/source analysis and feature inventory.
+- [x] CI workflow for Rust formatting, tests and build.\n- [x] Official Horizon content-package smoke-test workflow added.
+- [x] Bounded Java AST, method-call evidence, event-hook hints and feature classification.\n- [x] Jade 26.3-fabric source analysis workflow (static-only; result is an Actions artifact).\n- [ ] Compiler-grade cross-file symbol resolution, data-flow and runtime semantics.
 - [ ] Rust code-port scaffolding against a pinned Horizon SDK.
 - [ ] Feature-by-feature reimplementation, runtime tests and final package validation.
 
@@ -19,7 +19,7 @@ A Rust-first discovery, analysis and reimplementation toolkit for bringing permi
 
 Horizon uses `.hmod` packages for content, native Rust and WebAssembly mods. Java Forge/Fabric/NeoForge JARs do not run directly on Horizon. Assets and declarative data may be reusable; Java behavior must be reimplemented using the Horizon Rust API.
 
-See [docs/HORIZON_TARGET.md](docs/HORIZON_TARGET.md) for the verified package workflow and [docs/PORTING_WORKFLOW.md](docs/PORTING_WORKFLOW.md) for the staged process.
+See [docs/HORIZON_TARGET.md](docs/HORIZON_TARGET.md) for the verified package workflow, [docs/PORTING_WORKFLOW.md](docs/PORTING_WORKFLOW.md) for the staged process, and [docs/JAVA_AST_ANALYSIS.md](docs/JAVA_AST_ANALYSIS.md) for AST analysis details.
 
 ## Repository layout
 
@@ -61,4 +61,4 @@ The tooling in this repository is MIT-licensed. This does not change the license
 
 ## Analysis safety and report limitations
 
-The inspector performs static ZIP/JAR inspection only. It does not execute Java bytecode, Gradle/Maven builds, embedded scripts, or downloaded dependencies. Its license and dependency findings are metadata hints, not a complete legal or compatibility audit. See [the analysis report contract](docs/ANALYSIS_REPORT.md) for the current fields and next milestones.
+The inspector performs static ZIP/JAR inspection only. It does not execute Java bytecode, Gradle/Maven builds, embedded scripts, or downloaded dependencies. Its license and dependency findings are metadata hints, not a complete legal or compatibility audit. See [the analysis report contract](docs/ANALYSIS_REPORT.md) and [Java AST analysis notes](docs/JAVA_AST_ANALYSIS.md) for report fields, static-analysis boundaries and next milestones.
