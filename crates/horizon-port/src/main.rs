@@ -314,10 +314,7 @@ fn parse_integration_resource(path: &str, content: &str) -> IntegrationResourceE
 
     let mut entries = Vec::new();
     if let Ok(value) = serde_json::from_str::<Value>(content) {
-        let package = value
-            .get("package")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let package = value.get("package").and_then(Value::as_str).unwrap_or("");
         for key in ["mixins", "client", "server"] {
             if let Some(items) = value.get(key).and_then(Value::as_array) {
                 for item in items.iter().take(MAX_INTEGRATION_EVIDENCE_ITEMS) {
@@ -358,15 +355,17 @@ fn build_rust_feature_plan(analysis: &JavaAnalysis) -> Vec<RustFeaturePlan> {
     mappings
         .iter()
         .filter_map(|(feature, module, note)| {
-            analysis.feature_evidence.iter().find(|item| item.feature == *feature).map(|item| {
-                RustFeaturePlan {
+            analysis
+                .feature_evidence
+                .iter()
+                .find(|item| item.feature == *feature)
+                .map(|item| RustFeaturePlan {
                     feature: (*feature).to_string(),
                     evidence_count: item.evidence_count,
                     rust_module: (*module).to_string(),
                     status: "analysis_only_requires_manual_api_mapping".to_string(),
                     implementation_note: (*note).to_string(),
-                }
-            })
+                })
         })
         .collect()
 }
@@ -612,8 +611,14 @@ mod tests {
             r#"{"package":"example.mixin","mixins":["HudMixin"],"client":["ClientMixin"],"server":["ServerMixin"]}"#,
         );
         assert_eq!(mixins.kind, "mixin_config");
-        assert!(mixins.entries.iter().any(|item| item == "mixins:example.mixin.HudMixin"));
-        assert!(mixins.entries.iter().any(|item| item == "client:example.mixin.ClientMixin"));
+        assert!(mixins
+            .entries
+            .iter()
+            .any(|item| item == "mixins:example.mixin.HudMixin"));
+        assert!(mixins
+            .entries
+            .iter()
+            .any(|item| item == "client:example.mixin.ClientMixin"));
 
         let access = super::parse_integration_resource(
             "example.accesswidener",
@@ -627,11 +632,13 @@ mod tests {
     #[test]
     fn builds_evidence_linked_rust_feature_plan() {
         let mut analysis = crate::java_analysis::JavaAnalysis::default();
-        analysis.feature_evidence.push(crate::java_analysis::FeatureEvidence {
-            feature: "HUD / overlay rendering".to_string(),
-            evidence_count: 4,
-            examples: vec!["Hud.java:10".to_string()],
-        });
+        analysis
+            .feature_evidence
+            .push(crate::java_analysis::FeatureEvidence {
+                feature: "HUD / overlay rendering".to_string(),
+                evidence_count: 4,
+                examples: vec!["Hud.java:10".to_string()],
+            });
         let plan = super::build_rust_feature_plan(&analysis);
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].rust_module, "hud.rs");
