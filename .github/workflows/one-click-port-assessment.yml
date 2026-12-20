@@ -419,6 +419,7 @@ jobs:
           server_log = Path("minecraft-server.log")
           if not server_log.exists(): server_log.write_text("No headless server log was produced. See runtime-trace-status.json.", encoding="utf-8")
           defaults = {
+              "search-results.json": {"hits": [], "total_hits": 0},
               "bytecode-analysis.json": {"class_count": 0, "method_count": 0, "method_call_edges": 0, "classes": [], "methods": [], "method_calls": [], "limitations": ["Bytecode inventory did not complete."]},
               "source-analysis.json": {"java_source_files": [], "java_analysis": {"parsed_source_files": 0, "feature_evidence": [], "methods": [], "classes": [], "call_edges": [], "event_hooks": []}},
               "source-repository-status.json": {"status": "unavailable"},
@@ -592,7 +593,7 @@ jobs:
           Path("PORT_ASSESSMENT.md").write_text("\n".join(lines), encoding="utf-8")
           PY
           mkdir -p handoff
-          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
+          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json search-results.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
           cp minecraft-server.log handoff/ 2>/dev/null || true
           cp -r "$SCAFFOLD_DIR" handoff/rust-scaffold
           (cd handoff && zip -qr ../rust-port-handoff.zip .)
@@ -604,6 +605,7 @@ jobs:
             rust-port-handoff.zip
             PORT_ASSESSMENT.md
             PORT_ASSESSMENT.json
+            search-results.json
             static-inspection.json
             bytecode-analysis.json
             source-analysis.json
