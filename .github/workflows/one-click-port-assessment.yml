@@ -1,0 +1,230 @@
+name: One-click Java mod assessment and Rust scaffold
+
+on:
+  workflow_dispatch:
+    inputs:
+      query:
+        description: Modrinth search words (for example Jade, minimap, inventory)
+        required: true
+        type: string
+      project_id:
+        description: Optional exact Modrinth project ID; leave empty to choose the best search match
+        required: false
+        type: string
+      minecraft_version:
+        description: Exact Minecraft version to target
+        required: true
+        default: "26.3"
+        type: string
+      loader:
+        description: Source Java loader
+        required: true
+        type: choice
+        options:
+          - fabric
+          - quilt
+          - forge
+          - neoforge
+      rust_target:
+        description: Horizon Rust project template
+        required: true
+        type: choice
+        options:
+          - native
+          - wasm
+
+permissions:
+  contents: read
+
+jobs:
+  assess-and-scaffold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Resolve Modrinth project and compatible version
+        env:
+          QUERY: ${{ inputs.query }}
+          PROJECT_ID: ${{ inputs.project_id }}
+          MC_VERSION: ${{ inputs.minecraft_version }}
+          LOADER: ${{ inputs.loader }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.parse, urllib.request
+          from pathlib import Path
+
+          def get_json(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "horizon-rust-mod-port/0.5"})
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  return json.load(response)
+
+          project_id = os.environ.get("PROJECT_ID", "").strip()
+          if not project_id:
+              params = urllib.parse.urlencode({
+                  "query": os.environ["QUERY"],
+                  "limit": "20",
+                  "facets": json.dumps([["project_type:mod"]], separators=(",", ":"))
+              })
+              result = get_json("https://api.modrinth.com/v2/search?" + params)
+              hits = result.get("hits", [])
+              if not hits:
+                  raise SystemExit("No Modrinth projects matched this query.")
+              project_id = hits[0]["project_id"]
+              Path("search-results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+
+          params = urllib.parse.urlencode({
+              "game_versions": json.dumps([os.environ["MC_VERSION"]], separators=(",", ":")),
+              "loaders": json.dumps([os.environ["LOADER"]], separators=(",", ":"))
+          })
+          versions = get_json(f"https://api.modrinth.com/v2/project/{urllib.parse.quote(project_id, safe='')}/version?" + params)
+          if not versions:
+              raise SystemExit("No published version matches the selected Minecraft version and loader.")
+          versions.sort(key=lambda item: (item.get("version_type") == "release", item.get("date_published", "")), reverse=True)
+          selected = versions[0]
+          files = selected.get("files", [])
+          primary = next((item for item in files if item.get("primary")), files[0] if files else None)
+          if not primary or not primary.get("url"):
+              raise SystemExit("The selected version has no downloadable file.")
+          url = primary["url"]
+          if not url.startswith("https://cdn.modrinth.com/"):
+              raise SystemExit("Refusing an unexpected download host.")
+          Path("selected-project.json").write_text(json.dumps({
+              "project_id": project_id,
+              "project_title": selected.get("name") or project_id,
+              "version_id": selected["id"],
+              "version_number": selected.get("version_number"),
+              "version_type": selected.get("version_type"),
+              "game_versions": selected.get("game_versions", []),
+              "loaders": selected.get("loaders", []),
+              "dependencies": selected.get("dependencies", []),
+              "file_name": primary.get("filename"),
+              "download_url": url,
+              "file_hashes": primary.get("hashes", {})
+          }, indent=2), encoding="utf-8")
+          print(f"Selected {project_id} / {selected.get('version_number')} for {os.environ['MC_VERSION']} ({os.environ['LOADER']})")
+          PY
+          python3 - <<'PY'
+          import json, urllib.request
+          from pathlib import Path
+          item = json.loads(Path("selected-project.json").read_text(encoding="utf-8"))
+          request = urllib.request.Request(item["download_url"], headers={"User-Agent": "horizon-rust-mod-port/0.5"})
+          with urllib.request.urlopen(request, timeout=90) as response, open("source-mod.jar", "wb") as output:
+              while True:
+                  chunk = response.read(1024 * 1024)
+                  if not chunk:
+                      break
+                  output.write(chunk)
+          item["downloaded_bytes"] = Path("source-mod.jar").stat().st_size
+          Path("selected-project.json").write_text(json.dumps(item, indent=2), encoding="utf-8")
+          PY
+
+      - name: Run bounded static inspection
+        run: cargo run --release -p horizon-port -- inspect --jar source-mod.jar --output static-inspection.json
+
+      - name: Generate official Horizon Rust scaffold
+        env:
+          PROJECT_ID: ${{ inputs.project_id }}
+          RUST_TARGET: ${{ inputs.rust_target }}
+        run: |
+          set -euo pipefail
+          cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          data = json.loads(Path("selected-project.json").read_text(encoding="utf-8"))
+          slug = re.sub(r"[^a-z0-9_-]+", "_", (data.get("project_title") or "ported_mod").lower()).strip("_")
+          slug = (slug[:36] or "ported_mod")
+          Path("scaffold-name.txt").write_text("rust_" + slug, encoding="utf-8")
+          PY
+          cargo horizon-mod new "$(cat scaffold-name.txt)" --template "${RUST_TARGET}"
+          echo "SCAFFOLD_DIR=$(cat scaffold-name.txt)" >> "$GITHUB_ENV"
+
+      - name: Build assessment and porting handoff report
+        env:
+          MC_VERSION: ${{ inputs.minecraft_version }}
+          LOADER: ${{ inputs.loader }}
+          RUST_TARGET: ${{ inputs.rust_target }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          selected = json.loads(Path("selected-project.json").read_text(encoding="utf-8"))
+          inspection = json.loads(Path("static-inspection.json").read_text(encoding="utf-8"))
+          metadata = inspection.get("metadata", [])
+          license_hints = [hint for item in metadata for hint in item.get("license_hints", [])]
+          dependencies = [hint for item in metadata for hint in item.get("dependency_hints", [])]
+          report = {
+            "project": selected,
+            "target": {"minecraft_version": os.environ["MC_VERSION"], "source_loader": os.environ["LOADER"], "horizon_template": os.environ["RUST_TARGET"]},
+            "assessment": {
+              "source_archive_readable": True,
+              "java_source_files": len(inspection.get("java_source_files", [])),
+              "compiled_class_files": len(inspection.get("compiled_class_files", [])),
+              "archive_entries": inspection.get("archive_entry_count"),
+              "license_hints": license_hints,
+              "dependency_hints": dependencies,
+              "license_gate": "manual_review_required",
+              "portability": "not_yet_determined",
+              "dynamic_analysis": "not_performed",
+              "rust_reimplementation": "scaffold_only",
+              "importable_hmod": False
+            },
+            "required_next_steps": [
+              "Review the complete source license, notices, attribution and every bundled/transitive dependency before creating a derivative or redistributing it.",
+              "Inspect the full source repository and resolve external APIs, Mixin targets, reflection, native libraries and build-time code generation.",
+              "Run the original mod in a disposable, network-restricted Minecraft test instance and collect representative runtime traces; traces cover executed paths only and cannot prove all possible behavior.",
+              "Map every feature to a documented API in the exact Horizon SDK pinned by the generated scaffold.",
+              "Implement and test each feature in Rust, then run the official Horizon check/build and target-game verification."
+            ],
+            "limitations": [
+              "This workflow does not execute downloaded Java bytecode or build scripts.",
+              "Static metadata and AST evidence are heuristics, not proof of portability or complete semantics.",
+              "The generated Rust project is an official scaffold, not an automatic Java-to-Rust translation.",
+              "No .hmod is emitted until a real feature implementation passes the official package checks."
+            ]
+          }
+          Path("PORT_ASSESSMENT.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          lines = [
+            "# Java mod port assessment",
+            "",
+            f"- Project: {selected.get('project_title')} ({selected.get('project_id')})",
+            f"- Version: {selected.get('version_number')} / {selected.get('version_id')}",
+            f"- Target: Minecraft {os.environ['MC_VERSION']} / {os.environ['LOADER']}",
+            f"- Java source files in archive: {len(inspection.get('java_source_files', []))}",
+            f"- Compiled class files: {len(inspection.get('compiled_class_files', []))}",
+            "- License gate: MANUAL REVIEW REQUIRED",
+            "- Portability: NOT YET DETERMINED",
+            "- Dynamic analysis: NOT PERFORMED",
+            "- Rust output: OFFICIAL SCAFFOLD ONLY",
+            "- Importable .hmod: NO",
+            "",
+            "## Required work",
+            *[f"- {item}" for item in report["required_next_steps"]],
+            "",
+            "## Safety and correctness limits",
+            *[f"- {item}" for item in report["limitations"]],
+            ""
+          ]
+          Path("PORT_ASSESSMENT.md").write_text("\n".join(lines), encoding="utf-8")
+          PY
+          mkdir -p handoff
+          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json static-inspection.json selected-project.json handoff/
+          cp -r "$SCAFFOLD_DIR" handoff/rust-scaffold
+          (cd handoff && zip -qr ../rust-port-handoff.zip .)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-port-handoff
+          path: |
+            rust-port-handoff.zip
+            PORT_ASSESSMENT.md
+            PORT_ASSESSMENT.json
+            static-inspection.json
+            selected-project.json
+          if-no-files-found: error
+          retention-days: 30
