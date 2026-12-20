@@ -501,7 +501,7 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
             .collect();
 
         let mut classes = output.classes.iter().filter(|class| {
-            let simple_name = class.qualified_name.rsplit(|ch| ch == '.' || ch == ';
+            let simple_name = class.qualified_name.rsplit(|ch| ch == '.' || ch == '$').next().unwrap_or(&class.qualified_name);
             class.qualified_name == receiver
                 || (!source_package.is_empty()
                     && class.package_name == source_package
