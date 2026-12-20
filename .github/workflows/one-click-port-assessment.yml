@@ -181,6 +181,8 @@ jobs:
                           if total > 100 * 1024 * 1024: raise ValueError("Source archive exceeds 100 MiB safety limit")
                           output.write(chunk)
                   with zipfile.ZipFile("source-repository.zip") as archive:
+                      if len(archive.infolist()) > 100000:
+                          raise ValueError("Source archive contains more than 100000 entries")
                       license_texts = []
                       dependency_files = []
                       for name in archive.namelist():
