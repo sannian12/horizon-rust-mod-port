@@ -14,7 +14,11 @@ const MAX_SOURCE_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_TOTAL_SOURCE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Parser)]
-#[command(name = "horizon-port", version, about = "Discover and inspect Java mod artifacts for a Rust port")]
+#[command(
+    name = "horizon-port",
+    version,
+    about = "Discover and inspect Java mod artifacts for a Rust port"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -163,10 +167,7 @@ fn collect_hints(
                     || lower.contains("conflict")
                 {
                     push_hint(dependencies, &next, child);
-                } else if lower.contains("entrypoint")
-                    || lower == "main"
-                    || lower == "initializer"
-                {
+                } else if lower.contains("entrypoint") || lower == "main" || lower == "initializer" {
                     push_hint(entrypoints, &next, child);
                 } else {
                     collect_hints(child, &next, licenses, dependencies, entrypoints);
@@ -209,8 +210,15 @@ fn extract_hints(path: &str, content: &str) -> (Vec<String>, Vec<String>, Vec<St
             licenses.push(trimmed.to_string());
         }
         if [
-            "depends", "depends_on", "dependencies", "requires", "suggests",
-            "recommends", "breaks", "conflicts", "modid",
+            "depends",
+            "depends_on",
+            "dependencies",
+            "requires",
+            "suggests",
+            "recommends",
+            "breaks",
+            "conflicts",
+            "modid",
         ]
         .iter()
         .any(|key| lower.starts_with(key))
@@ -391,7 +399,9 @@ fn scaffold(name: String, kind: String, output_dir: PathBuf) -> Result<()> {
         .arg(&kind)
         .current_dir(&output_dir)
         .status()
-        .context("could not launch cargo horizon-mod; install the official cargo-horizon-mod tool first")?;
+        .context(
+            "could not launch cargo horizon-mod; install the official cargo-horizon-mod tool first",
+        )?;
     if !status.success() {
         bail!("cargo horizon-mod new failed with status {status}");
     }
@@ -447,7 +457,9 @@ mod tests {
             r#"{"license":"MIT","depends":{"fabricloader":">=0.15"},"entrypoints":{"main":["example.Main"]}}"#,
         );
         assert!(licenses.iter().any(|item| item.contains("MIT")));
-        assert!(dependencies.iter().any(|item| item.contains("fabricloader")));
+        assert!(dependencies
+            .iter()
+            .any(|item| item.contains("fabricloader")));
         assert!(entrypoints.iter().any(|item| item.contains("example.Main")));
     }
 
