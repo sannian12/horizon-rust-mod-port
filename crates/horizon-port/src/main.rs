@@ -359,7 +359,7 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
     resolve_project_calls(&mut java_analysis);
     java_analysis.limitations = vec![
         "Tree-sitter parses syntax; it does not perform Java compiler type checking.".into(),
-        "Call targets are resolved only for unique same-file matches or simple project class-name receivers; overloads, type inference, and dynamic dispatch remain unresolved.".into(),
+        "Call targets are resolved only for unique same-file matches or unique project class-name/qualified receivers; overloads, import-aware type checking, type inference, and dynamic dispatch remain unresolved.".into(),
         "Event and feature classifications are heuristic evidence and require manual review.".into(),
         "External Minecraft/Fabric APIs, Mixin targets, reflection, and runtime lifecycle semantics are not fully resolved.".into(),
     ];
