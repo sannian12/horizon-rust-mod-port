@@ -87,6 +87,7 @@ struct Inspection {
     metadata: Vec<MetadataFile>,
     java_source_files: Vec<String>,
     compiled_class_files: Vec<String>,
+    java_analysis: JavaAnalysis,
     bundled_license_files: Vec<String>,
     license_status: String,
     porting_warning: String,
@@ -282,6 +283,8 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
     let mut metadata = Vec::new();
     let mut java_source_files = Vec::new();
     let mut compiled_class_files = Vec::new();
+    let mut java_analysis = JavaAnalysis::default();
+    let mut total_source_bytes = 0usize;
     let mut bundled_license_files = Vec::new();
 
     for index in 0..archive.len() {
@@ -353,6 +356,7 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
         metadata,
         java_source_files,
         compiled_class_files,
+        java_analysis,
         bundled_license_files,
         license_status: if has_license {
             "license-related metadata or bundled license filename found; inspect the full license text and source repository".into()
