@@ -975,7 +975,7 @@ fn named_string_values(arguments: &str, key: &str) -> Vec<String> {
     let mut values = Vec::new();
     let mut index = 0usize;
     while index + key.len() <= bytes.len() {
-        if arguments[index..].starts_with(key) {
+        if bytes[index..].starts_with(key.as_bytes()) {
             let before_ok = index == 0 || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
             let after = index + key.len();
             let after_ok = after == bytes.len() || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
@@ -1682,7 +1682,7 @@ mod tests {
 }
 )) {
         if let Some(class_name) = token.strip_suffix(".class") {
-            if !class_name.is_empty() { values.push(class_name.replace('.', "/")); }
+            if !class_name.is_empty() { values.push(class_name.to_string()); }
         }
     }
     values.sort();
