@@ -12,6 +12,11 @@ on:
         required: true
         default: false
         type: boolean
+      confirm_minecraft_ownership:
+        description: I own Minecraft Java Edition and authorize this one-time test to retrieve its official 26.3 files
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -123,26 +128,26 @@ jobs:
           if-no-files-found: error
 
       - name: Install Java 25 for pinned resource preparation
-        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true && inputs.confirm_minecraft_ownership == true
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "25"
 
       - name: Install headless graphics and Xvfb
-        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true && inputs.confirm_minecraft_ownership == true
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb ffmpeg tesseract-ocr libvulkan1 mesa-vulkan-drivers libxkbcommon0 libx11-6 libxcb1 libxrandr2 libxi6 libxcursor1 libxinerama1 libasound2t64 libudev1 libgl1 libegl1
 
       - name: Check out the exact Horizon 26.3 resource preparer revision
-        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true && inputs.confirm_minecraft_ownership == true
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/horizon-rust/horizon.git horizon-sdk-source
           git -C horizon-sdk-source checkout --detach "$HORIZON_BUILD"
 
       - name: Download and verify the pinned Horizon 26.3 client release
-        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true && inputs.confirm_minecraft_ownership == true
         run: |
           set -euo pipefail
           release="https://github.com/horizon-rust/horizon/releases/download/nightly-2026-12-13"
@@ -157,11 +162,11 @@ jobs:
           echo "HORIZON_CLIENT=$PWD/$client" >> "$GITHUB_ENV"
 
       - name: Install the matching official horizon-prepare tool
-        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true && inputs.confirm_minecraft_ownership == true
         run: cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$HORIZON_BUILD" horizon-prepare
 
       - name: Download and verify pinned Minecraft 26.3 client, server, libraries and assets
-        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true && inputs.confirm_minecraft_ownership == true
         run: |
           python3 - <<'PY'
           import concurrent.futures
@@ -272,7 +277,7 @@ jobs:
           PY
 
       - name: Prepare Horizon 26.3 game resources
-        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true && inputs.confirm_minecraft_ownership == true
         run: |
           set -euo pipefail
           horizon-prepare --prepare \
@@ -287,7 +292,7 @@ jobs:
             --complete
 
       - name: Run the Horizon client and verify the WebAssembly HUD hook renders
-        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true && inputs.confirm_minecraft_ownership == true
         working-directory: horizon-wasm-api-probe
         run: |
           set -euo pipefail
@@ -337,7 +342,7 @@ jobs:
           BASH
 
       - name: Upload client runtime evidence
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true && inputs.confirm_minecraft_ownership == true
         uses: actions/upload-artifact@v4
         with:
           name: horizon-26.3-client-runtime-evidence
