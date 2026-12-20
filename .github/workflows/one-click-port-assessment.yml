@@ -645,7 +645,7 @@ jobs:
           PY
 
       - name: Record why client runtime testing was skipped
-        if: !inputs.accept_minecraft_eula || inputs.loader == 'quilt'
+        if: ${{ !inputs.accept_minecraft_eula || inputs.loader == 'quilt' }}
         env:
           LOADER: ${{ inputs.loader }}
           ACCEPTED_EULA: ${{ inputs.accept_minecraft_eula }}
