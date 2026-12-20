@@ -696,7 +696,9 @@ fn resolve_same_file_calls(output: &mut JavaAnalysis, method_start: usize, call_
 }
 pub fn resolve_project_calls(output: &mut JavaAnalysis) {
     for callback in &mut output.callback_references {
-        let Some((receiver, method_name)) = callback.expression.rsplit_once("::") else { continue; };
+        let Some((receiver, method_name)) = callback.expression.rsplit_once("::") else {
+            continue;
+        };
         let owner_hint = if receiver == "this" || receiver == "super" {
             callback.caller.split('#').next().unwrap_or("")
         } else {
@@ -706,6 +708,15 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
             method.name == method_name
                 && (method.owner == owner_hint
                     || method.owner.rsplit('.').next() == Some(owner_hint))
+        });
+        if let Some(method) = candidates.next() {
+            if candidates.next().is_none() {
+                callback.resolved_target = Some(format!("{}#{}", method.owner, method.name));
+                callback.resolution = "unique method-reference target by owner and name; overload/type compatibility not checked".to_string();
+            }
+        }
+    }
+    for edge in &mut output.call_edges {
         if edge.resolved_target.is_some() {
             continue;
         }
