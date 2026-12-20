@@ -340,29 +340,25 @@ fn first_string_literal(arguments: &str) -> Option<String> {
 }
 
 fn numeric_argument(arguments: &str, key: &str) -> Option<i64> {
-    arguments
-        .split([',', ')'])
-        .find_map(|part| {
-            part.trim()
-                .strip_prefix(key)
-                .and_then(|v| v.trim().strip_prefix('='))?
-                .trim()
-                .parse()
-                .ok()
-        })
+    arguments.split([',', ')']).find_map(|part| {
+        part.trim()
+            .strip_prefix(key)
+            .and_then(|v| v.trim().strip_prefix('='))?
+            .trim()
+            .parse()
+            .ok()
+    })
 }
 
 fn boolean_argument(arguments: &str, key: &str) -> Option<bool> {
-    arguments
-        .split([',', ')'])
-        .find_map(|part| {
-            part.trim()
-                .strip_prefix(key)
-                .and_then(|v| v.trim().strip_prefix('='))?
-                .trim()
-                .parse()
-                .ok()
-        })
+    arguments.split([',', ')']).find_map(|part| {
+        part.trim()
+            .strip_prefix(key)
+            .and_then(|v| v.trim().strip_prefix('='))?
+            .trim()
+            .parse()
+            .ok()
+    })
 }
 
 fn build_mixin_evidence(
