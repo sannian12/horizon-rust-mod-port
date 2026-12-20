@@ -14,6 +14,11 @@ A Rust-first discovery, analysis and reimplementation toolkit for bringing permi
 - [x] Official Horizon content-package smoke-test workflow added.
 - [x] Bounded Java AST, method-call evidence, event-hook hints and feature classification.
 - [x] Jade 26.3-fabric source analysis workflow (static-only; result is an Actions artifact).
+- [x] Bounded ASM Java runtime trace agent with a passing headless JVM fixture test.
+- [x] One-click workflow source repository download, Java AST inventory, license/dependency evidence and static risk classification.
+- [x] Optional isolated headless Fabric dedicated-server startup trace (EULA-gated; server-side startup/idle coverage only).
+- [ ] Headless client gameplay harness and deterministic player-action replay.
+- [ ] Full dependency graph, semantic data-flow and compiler-grade bytecode analysis.
 - [ ] Compiler-grade cross-file symbol resolution, data-flow and runtime semantics.
 - [ ] Rust code-port scaffolding against a pinned Horizon SDK.
 - [ ] Feature-by-feature reimplementation, runtime tests and final package validation.
