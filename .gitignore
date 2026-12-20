@@ -1,0 +1,7 @@
+/target/
+*.jar
+mod-search-results.json
+port-inspection.json
+version.json
+download-url.txt
+artifact-name.txt
