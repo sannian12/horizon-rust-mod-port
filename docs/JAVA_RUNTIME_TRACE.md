@@ -17,6 +17,10 @@ The server process runs in a Docker container with:
 
 The host runner downloads Minecraft/Fabric components and the container image before the isolated execution. The Java agent and server run only after provisioning. Treat the trace and server logs as untrusted output.
 
+## Static bytecode inventory
+
+Before runtime tracing, the one-click workflow runs the ASM bytecode inspector over the downloaded mod JAR. It inventories bounded class and method signatures, annotations, field declarations/accesses, ordinary method-call instructions and invokedynamic bootstrap sites. This is useful when source code is unavailable and provides a static view of code that may never execute in the runtime scenario. It is not compiler-grade type resolution, full data-flow analysis, or proof that a call site is reachable.
+
 ## Coverage limitations
 
 This is a first-pass server-side runtime trace, not a complete execution proof:
