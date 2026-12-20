@@ -45,5 +45,6 @@ jobs:
           path: |
             tools/java-trace-agent/target/fixture-trace.jsonl
             tools/java-trace-agent/target/fixture-bytecode.json
+            tools/java-trace-agent/target/nested-bytecode.json
           if-no-files-found: error
           retention-days: 14
