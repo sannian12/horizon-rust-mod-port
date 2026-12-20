@@ -808,6 +808,7 @@ jobs:
             echo "No verified Horizon SDK build is mapped to Minecraft $MC_VERSION. Supply an exact horizon_build commit."
             exit 1
           fi
+          export HORIZON_BUILD
           git clone --filter=blob:none --no-checkout https://github.com/horizon-rust/horizon.git horizon-sdk-source
           git -C horizon-sdk-source checkout --detach "$HORIZON_BUILD"
           python3 - <<'PY'
@@ -838,7 +839,6 @@ jobs:
           MC_VERSION: ${{ inputs.minecraft_version }}
           LOADER: ${{ inputs.loader }}
           RUST_TARGET: ${{ inputs.rust_target }}
-          HORIZON_BUILD: ${{ env.HORIZON_BUILD }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
