@@ -5,7 +5,8 @@ on:
     inputs:
       query:
         description: Modrinth search words (for example Jade, minimap, inventory)
-        required: true
+        required: false
+        default: ""
         type: string
       project_id:
         description: Optional exact Modrinth project ID; leave empty to choose the best search match
@@ -155,7 +156,7 @@ jobs:
         id: mc-runtime
         if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
         env:
-          MC_VERSION: \${{ inputs.minecraft_version }}
+          MC_VERSION: ${{ inputs.minecraft_version }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -189,19 +190,19 @@ jobs:
         if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
         with:
           distribution: temurin
-          java-version: \${{ steps.mc-runtime.outputs.java_major }}
+          java-version: ${{ steps.mc-runtime.outputs.java_major }}
 
       - name: Provision isolated headless Fabric server
         if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
         env:
-          MC_VERSION: \${{ inputs.minecraft_version }}
-          LOADER_VERSION: \${{ steps.mc-runtime.outputs.loader_version }}
-          INSTALLER_VERSION: \${{ steps.mc-runtime.outputs.installer_version }}
+          MC_VERSION: ${{ inputs.minecraft_version }}
+          LOADER_VERSION: ${{ steps.mc-runtime.outputs.loader_version }}
+          INSTALLER_VERSION: ${{ steps.mc-runtime.outputs.installer_version }}
         run: |
           set -euo pipefail
           mkdir -p mc-server
-          curl --fail --location --retry 3 "https://maven.fabricmc.net/net/fabricmc/fabric-installer/\${INSTALLER_VERSION}/fabric-installer-\${INSTALLER_VERSION}.jar" -o fabric-installer.jar
-          java -jar fabric-installer.jar server -mcversion "\${MC_VERSION}" -loader "\${LOADER_VERSION}" -downloadMinecraft -dir mc-server
+          curl --fail --location --retry 3 "https://maven.fabricmc.net/net/fabricmc/fabric-installer/${INSTALLER_VERSION}/fabric-installer-${INSTALLER_VERSION}.jar" -o fabric-installer.jar
+          java -jar fabric-installer.jar server -mcversion "${MC_VERSION}" -loader "${LOADER_VERSION}" -downloadMinecraft -dir mc-server
           mkdir -p mc-server/mods
           cp source-mod.jar mc-server/mods/source-mod.jar
           cp tools/java-trace-agent/target/java-trace-agent.jar mc-server/java-trace-agent.jar
@@ -248,27 +249,28 @@ jobs:
           print("Instrumentation package prefixes:", prefixes)
           if not prefixes:
               Path("runtime-trace-status.json").write_text('{"status":"not_instrumented","reason":"no_mod_package_prefixes_detected"}', encoding="utf-8")
+              Path("runtime-trace.jsonl").write_text("", encoding="utf-8")
           PY
 
       - name: Run mod in network-isolated headless server and capture traces
         if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
         env:
-          JAVA_MAJOR: \${{ steps.mc-runtime.outputs.java_major }}
+          JAVA_MAJOR: ${{ steps.mc-runtime.outputs.java_major }}
         run: |
           set -euo pipefail
           if [ ! -s mc-server/include-prefixes.txt ]; then exit 0; fi
-          docker pull "eclipse-temurin:\${JAVA_MAJOR}-jre"
+          docker pull "eclipse-temurin:${JAVA_MAJOR}-jre"
           chmod -R a+rwX mc-server
           INCLUDES="$(cat mc-server/include-prefixes.txt)"
           set +e
-          timeout 180s docker run --rm --network none --read-only \\
-            --tmpfs /tmp:rw,nosuid,nodev,size=1g \\
-            --mount "type=bind,src=$PWD/mc-server,dst=/work" --workdir /work \\
-            --memory=6g --cpus=2 --pids-limit=512 --cap-drop=ALL \\
-            --security-opt=no-new-privileges --user 1001:1001 \\
-            "eclipse-temurin:\${JAVA_MAJOR}-jre" \\
-            java -Xms1G -Xmx4G \\
-            "-javaagent:/work/java-trace-agent.jar=out=/work/runtime-trace.jsonl;include=\${INCLUDES}" \\
+          timeout 180s docker run --rm --network none --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,size=1g \
+            --mount "type=bind,src=$PWD/mc-server,dst=/work" --workdir /work \
+            --memory=6g --cpus=2 --pids-limit=512 --cap-drop=ALL \
+            --security-opt=no-new-privileges --user 1001:1001 \
+            "eclipse-temurin:${JAVA_MAJOR}-jre" \
+            java -Xms1G -Xmx4G \
+            "-javaagent:/work/java-trace-agent.jar=out=/work/runtime-trace.jsonl;include=${INCLUDES}" \
             -jar fabric-server-launch.jar nogui
           EXIT_CODE=$?
           set -e
@@ -285,8 +287,8 @@ jobs:
       - name: Record why runtime tracing was skipped
         if: inputs.loader != 'fabric' || !inputs.accept_minecraft_eula
         env:
-          LOADER: \${{ inputs.loader }}
-          ACCEPTED_EULA: \${{ inputs.accept_minecraft_eula }}
+          LOADER: ${{ inputs.loader }}
+          ACCEPTED_EULA: ${{ inputs.accept_minecraft_eula }}
         run: |
           python3 - <<'PY'
           import json, os
