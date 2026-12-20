@@ -531,6 +531,7 @@ jobs:
               if index >= 20:
                   unresolved.append({"dependency":dependency,"reason":"required_dependency_count_limit"})
                   continue
+              destination = None
               try:
                   version_id = dependency.get("version_id")
                   project_id = dependency.get("project_id")
@@ -575,6 +576,7 @@ jobs:
                       raise ValueError("dependency checksum mismatch")
                   installed.append({"project_id":version.get("project_id"),"version_id":version.get("id"),"file":destination.name,"bytes":size,"checksum_verified":algorithm})
               except Exception as error:
+                  if destination is not None and destination.exists(): destination.unlink()
                   unresolved.append({"dependency":dependency,"reason":str(error)})
           Path("client-dependency-evidence.json").write_text(json.dumps({"installed":installed,"unresolved_required":unresolved,"downloaded_bytes":total}, indent=2), encoding="utf-8")
           print(f"Provisioned {len(installed)} required Modrinth dependencies; unresolved: {len(unresolved)}")
