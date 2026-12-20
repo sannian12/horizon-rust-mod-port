@@ -591,9 +591,33 @@ jobs:
             ""
           ]
           Path("PORT_ASSESSMENT.md").write_text("\n".join(lines), encoding="utf-8")
+          plan = {
+            "source_project": selected,
+            "target": report["target"],
+            "preflight_status": portability,
+            "features": [
+              {"feature": item.get("feature"), "static_evidence_hits": item.get("evidence_count"), "examples": item.get("examples", [])[:10], "status": "not_implemented", "next_action": "map this behavior to a verified Horizon SDK API, then implement and test in Rust"}
+              for item in feature_evidence
+            ],
+            "bytecode_inventory": report["assessment"]["bytecode_inventory"],
+            "runtime_trace": trace_status,
+            "hard_gates": [
+              "license and dependency review",
+              "Horizon SDK API mapping for every feature",
+              "Rust implementation and tests",
+              "official cargo-horizon-mod check/build",
+              "target-game behavior verification"
+            ],
+            "note": "This is a feature-level work plan, not generated Rust implementation. No Horizon API names are guessed."
+          }
+          Path("RUST_PORT_PLAN.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+          plan_lines = ["# Rust port plan", "", f"- Preflight: {portability}", f"- Source project: {selected.get('project_title')}", "", "## Feature inventory"]
+          plan_lines.extend([f"- [ ] {item.get('feature')} — {item.get('evidence_count')} static evidence hits; map to a verified Horizon API and implement in Rust." for item in feature_evidence] or ["- [ ] Source feature inventory unavailable; review the Java source manually."])
+          plan_lines.extend(["", "## Required gates", *[f"- [ ] {item}" for item in plan["hard_gates"]], "", "No Rust behavior is marked implemented by this workflow."])
+          Path("RUST_PORT_PLAN.md").write_text("\n".join(plan_lines), encoding="utf-8")
           PY
           mkdir -p handoff
-          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json search-results.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
+          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json RUST_PORT_PLAN.md RUST_PORT_PLAN.json search-results.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
           cp minecraft-server.log handoff/ 2>/dev/null || true
           cp -r "$SCAFFOLD_DIR" handoff/rust-scaffold
           (cd handoff && zip -qr ../rust-port-handoff.zip .)
@@ -605,6 +629,8 @@ jobs:
             rust-port-handoff.zip
             PORT_ASSESSMENT.md
             PORT_ASSESSMENT.json
+            RUST_PORT_PLAN.md
+            RUST_PORT_PLAN.json
             search-results.json
             static-inspection.json
             bytecode-analysis.json
