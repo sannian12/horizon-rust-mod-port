@@ -156,14 +156,9 @@ jobs:
           chmod +x "$client"
           echo "HORIZON_CLIENT=$PWD/$client" >> "$GITHUB_ENV"
 
-      - name: Locate the matching official horizon-prepare binary
+      - name: Install the matching official horizon-prepare tool
         if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
-        run: |
-          set -euo pipefail
-          prepare="$(find horizon-client-release -type f -name horizon-prepare -print -quit)"
-          test -n "$prepare"
-          chmod +x "$prepare"
-          echo "HORIZON_PREPARE=$PWD/$prepare" >> "$GITHUB_ENV"
+        run: cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$HORIZON_BUILD" horizon-prepare
 
       - name: Download and verify pinned Minecraft 26.3 client, server, libraries and assets
         if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
