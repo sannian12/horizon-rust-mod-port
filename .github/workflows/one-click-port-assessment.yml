@@ -570,6 +570,7 @@ jobs:
           from collections import deque
           pending = deque((dependency, 0, ["selected_mod"]) for dependency in selected.get("dependencies", []) if dependency.get("dependency_type") == "required")
           visited = set()
+          resolved_project_versions = {}
           processed = 0
           max_dependencies = 50
           max_depth = 8
@@ -577,7 +578,10 @@ jobs:
               dependency, depth, chain = pending.popleft()
               version_id = dependency.get("version_id")
               project_id = dependency.get("project_id")
-              identity = "version:" + version_id if version_id else "project:" + str(project_id or "")
+              if not version_id and not project_id:
+                  unresolved.append({"dependency":dependency,"reason":"missing_modrinth_project_or_version_id","chain":chain})
+                  continue
+              identity = "version:" + version_id if version_id else "project:" + project_id
               if identity in visited:
                   continue
               visited.add(identity)
@@ -603,6 +607,13 @@ jobs:
                       raise ValueError("external or unresolved dependency reference")
                   if mc not in version.get("game_versions", []) or loader not in version.get("loaders", []):
                       raise ValueError("dependency version does not match selected game version and loader")
+                  resolved_project_id = version.get("project_id") or project_id
+                  resolved_version_id = version.get("id") or version_id
+                  if resolved_project_id and resolved_version_id:
+                      previous_version = resolved_project_versions.get(resolved_project_id)
+                      if previous_version and previous_version != resolved_version_id:
+                          raise ValueError("required dependency version conflict for project " + resolved_project_id + ": " + previous_version + " vs " + resolved_version_id)
+                      resolved_project_versions[resolved_project_id] = resolved_version_id
                   files = version.get("files", [])
                   primary = next((item for item in files if item.get("primary")), files[0] if files else None)
                   if not primary or not primary.get("url","").startswith("https://cdn.modrinth.com/"):
