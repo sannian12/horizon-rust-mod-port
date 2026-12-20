@@ -49,7 +49,7 @@ Code mods pin an exact Horizon build and fetch its SDK into `.horizon/sdk/`. Do 
 
 ## Safety and correctness
 
-- Never execute downloaded JARs, embedded scripts, Gradle tasks or Maven plugins during inspection.
+- The Rust static inspector never executes downloaded JARs, embedded scripts, Gradle tasks or Maven plugins. The separate opt-in Fabric runtime-trace workflow may execute the selected mod JAR only in its disposable network-isolated Docker container after the workflow initiator explicitly accepts the Minecraft EULA. It does not execute mod build scripts.
 - A source license must permit the intended use. Preserve notices and required attribution; do not assume every Modrinth project permits source porting.
 - Native mods are not sandboxed and run with the player's permissions. Prefer WASM when its API coverage is sufficient.
 - A Java-to-Rust port is a reimplementation, not a bytecode translation. Require tests and a feature-by-feature compatibility report.
