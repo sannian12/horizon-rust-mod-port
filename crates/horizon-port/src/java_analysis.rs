@@ -705,7 +705,7 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
         let mut candidates = output.methods.iter().filter(|method| {
             method.name == method_name
                 && (method.owner == owner_hint
-                    || method.owner.rsplit(|ch| ch == '.' || ch == '
+                    || method.owner.rsplit('.').next() == Some(owner_hint))
         if edge.resolved_target.is_some() {
             continue;
         }
