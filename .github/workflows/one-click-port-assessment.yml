@@ -362,6 +362,26 @@ jobs:
           trace_status = json.loads(Path("runtime-trace-status.json").read_text(encoding="utf-8")) if Path("runtime-trace-status.json").exists() else {"status":"not_run"}
           trace_events = sum(1 for _ in Path("runtime-trace.jsonl").open(encoding="utf-8")) if Path("runtime-trace.jsonl").exists() else 0
           trace_label = str(trace_status.get("status"))
+          archive_entries = inspection.get("archive_entries", [])
+          mixin_entries = [path for path in archive_entries if "mixin" in path.lower() or path.lower().endswith(".accesswidener")]
+          native_entries = [path for path in archive_entries if path.lower().endswith((".so", ".dll", ".dylib", ".jnilib"))]
+          service_entries = [path for path in archive_entries if path.startswith("META-INF/services/")]
+          license_files = inspection.get("bundled_license_files", [])
+          if not license_hints and not license_files:
+              portability = "blocked_pending_license_or_permission"
+          elif native_entries:
+              portability = "high_risk_native_code_dependency"
+          elif mixin_entries:
+              portability = "high_risk_mixin_reimplementation"
+          else:
+              portability = "candidate_for_feature_mapping_not_proven"
+          risk_flags = []
+          if not license_hints and not license_files: risk_flags.append("no_license_evidence_found")
+          if mixin_entries: risk_flags.append("mixin_or_access_widener_present")
+          if native_entries: risk_flags.append("bundled_native_library_present")
+          if service_entries: risk_flags.append("java_service_loader_extensions_present")
+          if not inspection.get("java_source_files"): risk_flags.append("no_embedded_java_sources_in_downloaded_archive")
+          risk_label = ", ".join(risk_flags) if risk_flags else "none detected"
           report = {
             "project": selected,
             "target": {"minecraft_version": os.environ["MC_VERSION"], "source_loader": os.environ["LOADER"], "horizon_template": os.environ["RUST_TARGET"]},
@@ -373,7 +393,7 @@ jobs:
               "license_hints": license_hints,
               "dependency_hints": dependencies,
               "license_gate": "manual_review_required",
-              "portability": "not_yet_determined",
+              "portability": portability,\n              "portability_risk_flags": risk_flags,\n              "mixin_or_access_widener_entries": mixin_entries[:100],\n              "native_library_entries": native_entries[:100],\n              "license_status_from_inspector": inspection.get("license_status"),
               "dynamic_analysis": trace_status,
               "runtime_trace_events": trace_events,
               "rust_reimplementation": "scaffold_only",
@@ -403,7 +423,7 @@ jobs:
             f"- Java source files in archive: {len(inspection.get('java_source_files', []))}",
             f"- Compiled class files: {len(inspection.get('compiled_class_files', []))}",
             "- License gate: MANUAL REVIEW REQUIRED",
-            "- Portability: NOT YET DETERMINED",
+            f"- Portability preflight: {portability}",\n            f"- Static risk flags: {risk_label}",
             f"- Dynamic analysis: {trace_label} ({trace_events} trace events)",
             "- Rust output: OFFICIAL SCAFFOLD ONLY",
             "- Importable .hmod: NO",
