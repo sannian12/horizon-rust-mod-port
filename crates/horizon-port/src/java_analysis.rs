@@ -23,6 +23,49 @@ pub struct JavaAnalysis {
     pub control_flow: ControlFlowSummary,
     pub feature_evidence: Vec<FeatureEvidence>,
     pub limitations: Vec<String>,
+    pub source_units: Vec<SourceUnitInfo>,
+    pub import_bindings: Vec<ImportInfo>,
+    pub integration_evidence: Vec<IntegrationEvidence>,
+    pub dependency_graph: DependencyGraph,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SourceUnitInfo {
+    pub source_file: String,
+    pub package_name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ImportInfo {
+    pub source_file: String,
+    pub import_name: String,
+    pub is_static: bool,
+    pub is_wildcard: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct IntegrationEvidence {
+    pub source_file: String,
+    pub kind: String,
+    pub symbol: String,
+    pub line: usize,
+    pub annotation: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct DependencyGraph {
+    pub nodes: Vec<String>,
+    pub edges: Vec<DependencyEdge>,
+    pub unresolved_call_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DependencyEdge {
+    pub source_file: String,
+    pub from: String,
+    pub to: String,
+    pub line: usize,
+    pub resolution: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -68,6 +111,8 @@ pub struct MethodInfo {
     pub name: String,
     pub line: usize,
     pub annotations: Vec<String>,
+    pub parameter_types: Vec<String>,
+    pub return_type: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,6 +122,7 @@ pub struct CallEdge {
     pub callee_name: String,
     pub receiver: Option<String>,
     pub callee_expression: String,
+    pub argument_count: Option<usize>,
     pub resolved_target: Option<String>,
     pub resolution: String,
     pub line: usize,
@@ -242,6 +288,20 @@ fn walk_ast(
             } else {
                 format!("{}${}", owner, name)
             };
+            let annotations = annotation_hints(node, source);
+            for annotation in &annotations {
+                if annotation.to_ascii_lowercase().contains("mixin")
+                    && output.integration_evidence.len() < MAX_DECLARATIONS_TOTAL
+                {
+                    output.integration_evidence.push(IntegrationEvidence {
+                        source_file: path.to_string(),
+                        kind: "mixin_class_annotation".to_string(),
+                        symbol: qualified.clone(),
+                        line: node.start_position().row + 1,
+                        annotation: annotation.clone(),
+                    });
+                }
+            }
             if output.classes.len() < MAX_DECLARATIONS_TOTAL {
                 output.classes.push(ClassInfo {
                     source_file: path.to_string(),
@@ -249,7 +309,7 @@ fn walk_ast(
                     qualified_name: qualified.clone(),
                     kind: kind.trim_end_matches("_declaration").to_string(),
                     line: node.start_position().row + 1,
-                    annotations: annotation_hints(node, source),
+                    annotations,
                 });
             }
             next_owner = qualified;
@@ -259,13 +319,46 @@ fn walk_ast(
     if matches!(kind, "method_declaration" | "constructor_declaration") {
         if let Some(name) = field_text(node, "name", source) {
             next_method = format!("{next_owner}#{name}");
+            let parameters = node.child_by_field_name("parameters");
+            let parameter_types = parameters
+                .map(|params| {
+                    let mut values = Vec::new();
+                    let mut cursor = params.walk();
+                    for parameter in params.named_children(&mut cursor) {
+                        if let Some(parameter_type) = parameter.child_by_field_name("type") {
+                            values.push(node_text(parameter_type, source).trim().to_string());
+                        }
+                    }
+                    values
+                })
+                .unwrap_or_default();
+            let return_type = field_text(node, "type", source).map(|value| value.trim().to_string());
+            let annotations = annotation_hints(node, source);
+            for annotation in &annotations {
+                let lower = annotation.to_ascii_lowercase();
+                if ["inject", "redirect", "modifyarg", "modifyvariable", "wrapoperation", "overwrite", "shadow", "accessor", "invoker"]
+                    .iter()
+                    .any(|needle| lower.contains(needle))
+                    && output.integration_evidence.len() < MAX_DECLARATIONS_TOTAL
+                {
+                    output.integration_evidence.push(IntegrationEvidence {
+                        source_file: path.to_string(),
+                        kind: "mixin_method_annotation".to_string(),
+                        symbol: next_method.clone(),
+                        line: node.start_position().row + 1,
+                        annotation: annotation.clone(),
+                    });
+                }
+            }
             if output.methods.len() < MAX_DECLARATIONS_TOTAL {
                 output.methods.push(MethodInfo {
                     source_file: path.to_string(),
                     owner: next_owner.clone(),
                     name: name.to_string(),
                     line: node.start_position().row + 1,
-                    annotations: annotation_hints(node, source),
+                    annotations,
+                    parameter_types,
+                    return_type,
                 });
             }
         }
@@ -279,7 +372,19 @@ fn walk_ast(
         if kind == "package_declaration" && !output.packages.contains(&value) {
             output.packages.push(value);
         } else if kind == "import_declaration" && output.imports.len() < 50_000 {
+            let import_text = value.trim_start_matches("import").trim();
+            let is_static = import_text.starts_with("static ");
+            let import_name = import_text.trim_start_matches("static ").trim().to_string();
+            let is_wildcard = import_name.ends_with(".*");
             output.imports.push(value);
+            if output.import_bindings.len() < 50_000 {
+                output.import_bindings.push(ImportInfo {
+                    source_file: path.to_string(),
+                    import_name,
+                    is_static,
+                    is_wildcard,
+                });
+            }
         }
     }
 
@@ -300,6 +405,9 @@ fn walk_ast(
             callee_name: name.to_string(),
             receiver,
             callee_expression: expression,
+            argument_count: node
+                .child_by_field_name("arguments")
+                .map(|arguments| arguments.named_child_count()),
             resolved_target: None,
             resolution: "unresolved; expression-only static edge".to_string(),
             line,
@@ -352,9 +460,10 @@ fn resolve_same_file_calls(output: &mut JavaAnalysis, method_start: usize, call_
         {
             continue;
         }
-        let mut candidates = methods
-            .iter()
-            .filter(|method| method.name == edge.callee_name);
+        let mut candidates = methods.iter().filter(|method| {
+            method.name == edge.callee_name
+                && edge.argument_count == Some(method.parameter_types.len())
+        });
         if let Some(target) = candidates.next() {
             if candidates.next().is_none() {
                 edge.resolved_target = Some(format!("{}#{}", target.owner, target.name));
@@ -372,26 +481,36 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
         let Some(receiver) = edge.receiver.as_deref() else {
             continue;
         };
-        if receiver.split('.').any(|part| {
-            part.is_empty()
-                || !part
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        }) {
-            continue;
-        }
-        let Some(simple_name) = receiver.rsplit('.').next() else {
-            continue;
-        };
-        if !simple_name
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_ascii_uppercase())
-        {
-            continue;
-        }
+        let source_package = output
+            .source_units
+            .iter()
+            .find(|unit| unit.source_file == edge.source_file)
+            .map(|unit| unit.package_name.as_str())
+            .unwrap_or("");
+        let explicit_imports: Vec<&str> = output
+            .imports
+            .iter()
+            .filter(|item| item.source_file == edge.source_file && !item.is_static && !item.is_wildcard)
+            .map(|item| item.import_name.as_str())
+            .collect();
+        let wildcard_imports: Vec<&str> = output
+            .imports
+            .iter()
+            .filter(|item| item.source_file == edge.source_file && item.is_wildcard)
+            .map(|item| item.import_name.trim_end_matches(".*"))
+            .collect();
+
         let mut classes = output.classes.iter().filter(|class| {
-            let normalized_name = class.qualified_name.replace('
+            let simple_name = class.qualified_name.rsplit(['.', '$']).next().unwrap_or("");
+            class.qualified_name == receiver
+                || (!source_package.is_empty()
+                    && class.package_name == source_package
+                    && simple_name == receiver)
+                || explicit_imports.iter().any(|name| name == &&class.qualified_name && name.rsplit('.').next() == Some(receiver))
+                || wildcard_imports.iter().any(|package| {
+                    class.package_name == *package && simple_name == receiver
+                })
+        });
         let Some(class) = classes.next() else {
             continue;
         };
@@ -399,19 +518,52 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
             continue;
         }
         let owner = class.qualified_name.clone();
-        let mut methods = output
-            .methods
-            .iter()
-            .filter(|method| method.owner == owner && method.name == edge.callee_name);
+        let mut methods = output.methods.iter().filter(|method| {
+            method.owner == owner
+                && method.name == edge.callee_name
+                && method.parameter_types.len() == edge.argument_count.unwrap_or(usize::MAX)
+        });
         if let Some(method) = methods.next() {
             if methods.next().is_none() {
                 edge.resolved_target = Some(format!("{}#{}", method.owner, method.name));
                 edge.resolution =
-                    "unique project class receiver and method-name match; no type/overload analysis"
+                    "unique imported/same-package project class and argument-count match; parameter types are not type-checked"
                         .to_string();
             }
         }
     }
+
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let mut unresolved = 0usize;
+    for edge in &output.call_edges {
+        if let Some(target) = &edge.resolved_target {
+            if !nodes.contains(&edge.caller) {
+                nodes.push(edge.caller.clone());
+            }
+            if !nodes.contains(target) {
+                nodes.push(target.clone());
+            }
+            if edges.len() < MAX_CALL_EDGES_TOTAL {
+                edges.push(DependencyEdge {
+                    source_file: edge.source_file.clone(),
+                    from: edge.caller.clone(),
+                    to: target.clone(),
+                    line: edge.line,
+                    resolution: edge.resolution.clone(),
+                });
+            }
+        } else {
+            unresolved += 1;
+        }
+    }
+    nodes.sort();
+    nodes.dedup();
+    output.dependency_graph = DependencyGraph {
+        nodes,
+        edges,
+        unresolved_call_count: unresolved,
+    };
 }
 
 fn feature_patterns() -> &'static [(&'static str, &'static [&'static str])] {
@@ -557,6 +709,13 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
             .unwrap_or_default()
     };
 
+    if output.source_units.len() < MAX_DECLARATIONS_TOTAL {
+        output.source_units.push(SourceUnitInfo {
+            source_file: path.to_string(),
+            package_name: package_name.clone(),
+        });
+    }
+
     let method_start = output.methods.len();
     let call_start = output.call_edges.len();
     walk_ast(tree.root_node(), source, path, &package_name, "", "", output);
@@ -566,7 +725,7 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
 
 #[cfg(test)]
 mod tests {
-    use super::{analyze_java_source, JavaAnalysis};
+    use super::{analyze_java_source, resolve_project_calls, JavaAnalysis};
 
     #[test]
     fn extracts_java_ast_declarations_and_calls() {
@@ -586,258 +745,63 @@ mod tests {
         let mut report = JavaAnalysis::default();
         analyze_java_source("Demo.java", source, &mut report);
         assert_eq!(report.parsed_source_files, 1);
-        assert!(report
-            .classes
-            .iter()
-            .any(|item| item.qualified_name == "example.Demo"));
+        assert!(report.classes.iter().any(|item| item.qualified_name == "example.Demo"));
         assert!(report.methods.iter().any(|item| item.name == "register"));
-        assert!(report
-            .call_edges
-            .iter()
-            .any(|item| item.callee_expression.contains("Event.register")));
-        assert!(report
-            .call_edges
-            .iter()
-            .any(|item| item.resolved_target.as_deref() == Some("example.Demo#refreshHud")));
+        assert!(report.call_edges.iter().any(|item| item.callee_expression.contains("Event.register")));
+        assert!(report.call_edges.iter().any(|item| item.resolved_target.as_deref() == Some("example.Demo#refreshHud")));
         assert!(!report.event_hooks.is_empty());
-        assert!(report
-            .feature_evidence
-            .iter()
-            .any(|item| item.feature == "HUD / overlay rendering"));
+        assert!(report.feature_evidence.iter().any(|item| item.feature == "HUD / overlay rendering"));
     }
 
     #[test]
-    fn resolves_unique_cross_file_class_receiver() {
+    fn resolves_imported_cross_file_method_and_builds_dependency_graph() {
         let mut report = JavaAnalysis::default();
         analyze_java_source(
             "src/app/Entry.java",
-            "package app; class Entry { void run() { Helper.tick(); } }",
+            "package app; import app.util.Helper; class Entry { void run() { Helper.tick(1); } }",
             &mut report,
         );
         analyze_java_source(
             "src/app/util/Helper.java",
-            "package app.util; class Helper { static void tick() {} }",
+            "package app.util; class Helper { static void tick(int value) {} }",
             &mut report,
         );
-        super::resolve_project_calls(&mut report);
-        let edge = report
-            .call_edges
-            .iter()
-            .find(|edge| edge.callee_name == "tick")
-            .expect("cross-file call edge");
+        resolve_project_calls(&mut report);
+        let edge = report.call_edges.iter().find(|edge| edge.callee_name == "tick").expect("cross-file call edge");
         assert_eq!(edge.resolved_target.as_deref(), Some("app.util.Helper#tick"));
-        assert!(edge.resolution.contains("unique project class receiver"));
+        assert_eq!(edge.argument_count, Some(1));
+        assert_eq!(report.dependency_graph.edges.len(), 1);
+        assert!(edge.resolution.contains("imported/same-package"));
     }
 
     #[test]
-    fn reports_invalid_java_without_panicking() {
+    fn keeps_overloads_with_same_arity_unresolved() {
         let mut report = JavaAnalysis::default();
-        analyze_java_source("Broken.java", "class { this is not Java", &mut report);
-        assert_eq!(report.parsed_source_files, 1);
-        assert_eq!(report.syntax_error_files, 1);
-        assert_eq!(report.syntax_error_details.len(), 1);
-        assert!(report.syntax_error_details[0].line > 0);
-        assert!(!report.syntax_error_details[0].node_kind.is_empty());
+        analyze_java_source(
+            "src/app/Entry.java",
+            "package app; import app.util.Helper; class Entry { void run() { Helper.tick(1); } }",
+            &mut report,
+        );
+        analyze_java_source(
+            "src/app/util/Helper.java",
+            "package app.util; class Helper { static void tick(int value) {} static void tick(String value) {} }",
+            &mut report,
+        );
+        resolve_project_calls(&mut report);
+        let edge = report.call_edges.iter().find(|edge| edge.callee_name == "tick").expect("call edge");
+        assert!(edge.resolved_target.is_none());
     }
-}
-, ".");
-            normalized_name == receiver
-                || normalized_name.rsplit('.').next().is_some_and(|name| name == simple_name)
-        });
-        let Some(class) = classes.next() else {
-            continue;
-        };
-        if classes.next().is_some() {
-            continue;
-        }
-        let owner = class.qualified_name.clone();
-        let mut methods = output
-            .methods
-            .iter()
-            .filter(|method| method.owner == owner && method.name == edge.callee_name);
-        if let Some(method) = methods.next() {
-            if methods.next().is_none() {
-                edge.resolved_target = Some(format!("{}#{}", method.owner, method.name));
-                edge.resolution =
-                    "unique project class receiver and method-name match; no type/overload analysis"
-                        .to_string();
-            }
-        }
-    }
-}
-
-fn feature_patterns() -> &'static [(&'static str, &'static [&'static str])] {
-    &[
-        (
-            "HUD / overlay rendering",
-            &[
-                "render",
-                "overlay",
-                "hud",
-                "tooltip",
-                "screen",
-                "drawcontext",
-            ],
-        ),
-        (
-            "Block / world inspection",
-            &[
-                "blockstate",
-                "blockentity",
-                "level",
-                "world",
-                "blockpos",
-                "raycast",
-            ],
-        ),
-        (
-            "Entity inspection",
-            &["entity", "livingentity", "player", "mob", "attributes"],
-        ),
-        (
-            "Item / inventory inspection",
-            &["itemstack", "inventory", "container", "slot", "itemhandler"],
-        ),
-        (
-            "Fluid / energy integrations",
-            &["fluid", "energy", "capability", "storag"],
-        ),
-        (
-            "Event-driven lifecycle",
-            &["event", "callback", "listener", "register", "subscribe"],
-        ),
-        (
-            "Networking / synchronization",
-            &["packet", "payload", "network", "channel", "sync", "codec"],
-        ),
-        (
-            "Configuration / preferences",
-            &["config", "option", "setting", "keybinding"],
-        ),
-        (
-            "Mixin / bytecode injection",
-            &["mixin", "inject", "redirect", "modifyarg", "wrapoperation"],
-        ),
-        (
-            "Registry / extension API",
-            &["registry", "plugin", "provider", "extension", "register"],
-        ),
-        (
-            "Server-side data access",
-            &["serverlevel", "serverplayer", "serverside"],
-        ),
-        (
-            "Commands / permissions",
-            &["command", "permission", "argument", "dispatcher"],
-        ),
-    ]
-}
-
-fn collect_feature_evidence(path: &str, source: &str, output: &mut JavaAnalysis) {
-    let mut counts: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
-    for (feature, patterns) in feature_patterns() {
-        for (line_index, line) in source.lines().enumerate() {
-            let lower = line.to_ascii_lowercase();
-            if patterns.iter().any(|pattern| lower.contains(pattern)) {
-                let entry = counts.entry(feature).or_insert((0, Vec::new()));
-                entry.0 += 1;
-                if entry.1.len() < 3 {
-                    entry
-                        .1
-                        .push(format!("{path}:{}: {}", line_index + 1, line.trim()));
-                }
-            }
-        }
-    }
-    for (feature, (evidence_count, examples)) in counts {
-        if output.feature_evidence.len() >= MAX_FEATURE_EVIDENCE {
-            break;
-        }
-        output.feature_evidence.push(FeatureEvidence {
-            feature: feature.to_string(),
-            evidence_count,
-            examples,
-        });
-    }
-}
-
-pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) {
-    let mut parser = Parser::new();
-    if parser
-        .set_language(&tree_sitter_java::LANGUAGE.into())
-        .is_err()
-    {
-        output.syntax_error_files += 1;
-        if output.syntax_error_paths.len() < 2_000 {
-            output.syntax_error_paths.push(path.to_string());
-        }
-        return;
-    }
-    let Some(tree) = parser.parse(source, None) else {
-        output.syntax_error_files += 1;
-        if output.syntax_error_paths.len() < 2_000 {
-            output.syntax_error_paths.push(path.to_string());
-        }
-        return;
-    };
-    if tree.root_node().has_error() {
-        output.syntax_error_files += 1;
-        if output.syntax_error_paths.len() < 2_000 {
-            output.syntax_error_paths.push(path.to_string());
-        }
-        if let Some(error) = first_syntax_error(tree.root_node()) {
-            record_syntax_error(path, source, error, output);
-        }
-    }
-    output.parsed_source_files += 1;
-
-    let method_start = output.methods.len();
-    let call_start = output.call_edges.len();
-    walk_ast(tree.root_node(), source, path, "", "", output);
-    resolve_same_file_calls(output, method_start, call_start);
-    collect_feature_evidence(path, source, output);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{analyze_java_source, JavaAnalysis};
 
     #[test]
-    fn extracts_java_ast_declarations_and_calls() {
-        let source = r#"
-            package example;
-            import net.fabricmc.fabric.api.event.Event;
-            class Demo {
-                @SubscribeEvent
-                void register() {
-                    Event.register(this::onTick);
-                    refreshHud();
-                }
-                void onTick() {}
-                void refreshHud() {}
-            }
-        "#;
+    fn records_mixin_annotations_as_static_evidence() {
         let mut report = JavaAnalysis::default();
-        analyze_java_source("Demo.java", source, &mut report);
-        assert_eq!(report.parsed_source_files, 1);
-        assert!(report
-            .classes
-            .iter()
-            .any(|item| item.qualified_name == "Demo"));
-        assert!(report.methods.iter().any(|item| item.name == "register"));
-        assert!(report
-            .call_edges
-            .iter()
-            .any(|item| item.callee_expression.contains("Event.register")));
-        assert!(report
-            .call_edges
-            .iter()
-            .any(|item| item.resolved_target.as_deref() == Some("Demo#refreshHud")));
-        assert!(!report.event_hooks.is_empty());
-        assert!(report
-            .feature_evidence
-            .iter()
-            .any(|item| item.feature == "HUD / overlay rendering"));
+        analyze_java_source(
+            "src/example/MixinHud.java",
+            "package example; @Mixin(Target.class) class MixinHud { @Inject(method = \"render\", at = @At(\"HEAD\")) void inject() {} }",
+            &mut report,
+        );
+        assert!(report.integration_evidence.iter().any(|item| item.kind == "mixin_class_annotation"));
+        assert!(report.integration_evidence.iter().any(|item| item.kind == "mixin_method_annotation"));
     }
 
     #[test]
