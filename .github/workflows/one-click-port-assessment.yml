@@ -218,18 +218,21 @@ jobs:
 
 
       - uses: actions/setup-java@v4
-        if: inputs.loader == 'fabric'
         continue-on-error: true
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
 
-      - name: Build Java runtime trace agent
-        if: inputs.loader == 'fabric'
+      - name: Build Java analysis and runtime agent
         working-directory: tools/java-trace-agent
         continue-on-error: true
         run: mvn --batch-mode --no-transfer-progress package
+
+      - name: Analyze all compiled classes and bytecode call sites
+        continue-on-error: true
+        run: |
+          java -cp tools/java-trace-agent/target/java-trace-agent.jar dev.horizonport.trace.BytecodeInspector source-mod.jar bytecode-analysis.json
 
       - name: Resolve Minecraft Java and Fabric server versions
         id: mc-runtime
@@ -402,6 +405,7 @@ jobs:
           server_log = Path("minecraft-server.log")
           if not server_log.exists(): server_log.write_text("No headless server log was produced. See runtime-trace-status.json.", encoding="utf-8")
           defaults = {
+              "bytecode-analysis.json": {"class_count": 0, "method_count": 0, "method_call_edges": 0, "classes": [], "methods": [], "method_calls": [], "limitations": ["Bytecode inventory did not complete."]},
               "source-analysis.json": {"java_source_files": [], "java_analysis": {"parsed_source_files": 0, "feature_evidence": [], "methods": [], "classes": [], "call_edges": [], "event_hooks": []}},
               "source-repository-status.json": {"status": "unavailable"},
               "source-repository.json": {},
@@ -453,6 +457,10 @@ jobs:
           except Exception:
               source_analysis = {}
           source_java_analysis = source_analysis.get("java_analysis", {})
+          try:
+              bytecode_analysis = json.loads(Path("bytecode-analysis.json").read_text(encoding="utf-8"))
+          except Exception:
+              bytecode_analysis = {}
           source_java_files = source_analysis.get("java_source_files", [])
           feature_evidence = source_java_analysis.get("feature_evidence", [])
           source_license_evidence = json.loads(Path("source-license-evidence.json").read_text(encoding="utf-8")) if Path("source-license-evidence.json").exists() else []
@@ -501,6 +509,7 @@ jobs:
               "source_dependency_files": len(source_dependency_evidence),
               "declared_project_license": declared_license,
               "compiled_class_files": len(inspection.get("compiled_class_files", [])),
+              "bytecode_inventory": {\n                "classes": bytecode_analysis.get("class_count", 0),\n                "methods": bytecode_analysis.get("method_count", 0),\n                "method_call_edges": bytecode_analysis.get("method_call_edges", 0),\n                "field_access_edges": bytecode_analysis.get("field_access_edges", 0),\n                "skipped_classes": bytecode_analysis.get("skipped_classes", 0)\n              },
               "archive_entries": inspection.get("archive_entry_count"),
               "license_hints": license_hints,
               "dependency_hints": dependencies,
@@ -555,7 +564,7 @@ jobs:
           Path("PORT_ASSESSMENT.md").write_text("\n".join(lines), encoding="utf-8")
           PY
           mkdir -p handoff
-          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json static-inspection.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
+          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
           cp minecraft-server.log handoff/ 2>/dev/null || true
           cp -r "$SCAFFOLD_DIR" handoff/rust-scaffold
           (cd handoff && zip -qr ../rust-port-handoff.zip .)
@@ -568,6 +577,7 @@ jobs:
             PORT_ASSESSMENT.md
             PORT_ASSESSMENT.json
             static-inspection.json
+            bytecode-analysis.json
             source-analysis.json
             source-repository-status.json
             source-license-evidence.json
