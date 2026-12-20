@@ -1,0 +1,292 @@
+name: Horizon SDK and client runtime smoke test
+
+on:
+  push:
+    paths:
+      - ".github/workflows/horizon-sdk-client-smoke.yml"
+      - "docs/HORIZON_API_MAPPING.md"
+  workflow_dispatch:
+    inputs:
+      accept_minecraft_eula:
+        description: I agree to the Minecraft EULA for a temporary Horizon 26.3 client runtime test using official Mojang files
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: horizon-sdk-client-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HORIZON_BUILD: 7ec3f5b46c2cd06bff377e8080bffef3e7edff19
+  MC_VERSION: "26.3"
+
+jobs:
+  sdk-api-and-client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install the official cargo-horizon-mod tool at the pinned build
+        run: cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$HORIZON_BUILD" cargo-horizon-mod
+
+      - name: Generate an API probe against the exact Minecraft 26.3 SDK
+        run: |
+          set -euo pipefail
+          cargo horizon-mod new horizon-client-api-probe --template native --horizon "$HORIZON_BUILD"
+          cat > horizon-client-api-probe/src/lib.rs <<'RS'
+          use mod_api::{self, ClientHost, GuiRenderPostEvent, Hooks};
+          use std::sync::atomic::{AtomicBool, Ordering};
+
+          static HOOK_RECORDED: AtomicBool = AtomicBool::new(false);
+
+          #[derive(Default)]
+          struct Probe;
+
+          #[mod_api::horizon_mod]
+          impl Hooks for Probe {
+              fn gui_render_post(
+                  &self,
+                  _host: &dyn ClientHost,
+                  event: &mut GuiRenderPostEvent<'_>,
+              ) {
+                  let [width, _height] = event.batch.size();
+                  let x = (width - 270.0).max(8.0);
+                  event.batch.fill([x, 8.0, 262.0, 26.0], 0xE020_3040);
+                  event.batch.text(
+                      "HORIZON_API_PROBE_OK",
+                      [x + 8.0, 15.0],
+                      0xFFFF_FFFF,
+                      true,
+                  );
+
+                  if !HOOK_RECORDED.swap(true, Ordering::Relaxed) {
+                      if let Some(path) = std::env::var_os("HORIZON_PROBE_MARKER") {
+                          let _ = std::fs::write(path, "gui_render_post fired\n");
+                      }
+                  }
+              }
+          }
+          RS
+
+      - name: Check host and WebAssembly API compatibility
+        working-directory: horizon-client-api-probe
+        run: cargo horizon-mod check --uses
+
+      - name: Build the native .hmod and client library
+        working-directory: horizon-client-api-probe
+        run: |
+          set -euo pipefail
+          cargo horizon-mod build
+          test -n "$(find target/horizon-mod -maxdepth 1 -type f -name '*.hmod' -print -quit)"
+
+      - name: Upload SDK API probe package
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-26.3-api-probe
+          path: horizon-client-api-probe/target/horizon-mod/*.hmod
+          if-no-files-found: error
+
+      - name: Install Java 25 for pinned resource preparation
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Install headless graphics and Xvfb
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb ffmpeg libvulkan1 mesa-vulkan-drivers libxkbcommon0 libx11-6 libxcb1 libxrandr2 libxi6 libxcursor1 libxinerama1 libasound2t64 libudev1 libgl1 libegl1
+
+      - name: Check out the exact Horizon 26.3 resource preparer revision
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/horizon-rust/horizon.git horizon-sdk-source
+          git -C horizon-sdk-source checkout --detach "$HORIZON_BUILD"
+
+      - name: Install the matching official horizon-prepare tool
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        run: cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$HORIZON_BUILD" horizon-prepare
+
+      - name: Download and verify pinned Minecraft 26.3 client, server, libraries and assets
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures
+          import hashlib
+          import json
+          import urllib.request
+          from pathlib import Path, PurePosixPath
+
+          root = Path("minecraft-inputs")
+          client = root / "client.jar"
+          server = root / "server.jar"
+          version_file = root / "26.3.json"
+          libraries = root / "libraries"
+          assets = root / "assets"
+          for directory in (root, libraries, assets / "indexes", assets / "objects"):
+              directory.mkdir(parents=True, exist_ok=True)
+
+          # This is the latest 26.3 version JSON accepted by the pinned SDK's
+          # research-lock.json; using the current unpinned manifest could select
+          # a later republish that this SDK intentionally refuses.
+          version_sha1 = "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7"
+          version_url = f"https://piston-meta.mojang.com/v1/packages/{version_sha1}/26.3.json"
+
+          def fetch_json(url):
+              request = urllib.request.Request(url, headers={"User-Agent": "horizon-rust-mod-port/1.0"})
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  return json.load(response)
+
+          def download(url, destination, expected_sha1=None, limit=1024 * 1024 * 1024):
+              destination = Path(destination)
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              if destination.exists() and expected_sha1:
+                  digest = hashlib.sha1(destination.read_bytes()).hexdigest()
+                  if digest == expected_sha1:
+                      return destination.stat().st_size
+              request = urllib.request.Request(url, headers={"User-Agent": "horizon-rust-mod-port/1.0"})
+              digest = hashlib.sha1()
+              total = 0
+              temporary = destination.with_suffix(destination.suffix + ".partial")
+              with urllib.request.urlopen(request, timeout=90) as response, temporary.open("wb") as output:
+                  while True:
+                      chunk = response.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      total += len(chunk)
+                      if total > limit:
+                          raise ValueError(f"download exceeds limit: {url}")
+                      digest.update(chunk)
+                      output.write(chunk)
+              if expected_sha1 and digest.hexdigest().lower() != expected_sha1.lower():
+                  temporary.unlink(missing_ok=True)
+                  raise ValueError(f"SHA-1 mismatch: {url}")
+              temporary.replace(destination)
+              return total
+
+          version = fetch_json(version_url)
+          if version.get("id") != "26.3":
+              raise SystemExit("Pinned Mojang metadata did not identify Minecraft 26.3.")
+          download(version_url, version_file, version_sha1, 16 * 1024 * 1024)
+
+          for key, destination in (("client", client), ("server", server)):
+              artifact = version.get("downloads", {}).get(key)
+              if not artifact:
+                  raise SystemExit(f"Mojang metadata has no {key} jar for Minecraft 26.3.")
+              download(artifact["url"], destination, artifact.get("sha1"), 600 * 1024 * 1024)
+
+          library_jobs = []
+          for library in version.get("libraries", []):
+              artifact = library.get("downloads", {}).get("artifact")
+              if not artifact:
+                  continue
+              relative = PurePosixPath(artifact["path"])
+              if relative.is_absolute() or ".." in relative.parts:
+                  raise SystemExit("Unsafe library path in Mojang metadata.")
+              library_jobs.append((artifact["url"], libraries.joinpath(*relative.parts), artifact.get("sha1")))
+
+          index_meta = version["assetIndex"]
+          index_file = assets / "indexes" / f"{index_meta['id']}.json"
+          download(index_meta["url"], index_file, index_meta.get("sha1"), 32 * 1024 * 1024)
+          index = json.loads(index_file.read_text(encoding="utf-8"))
+          asset_jobs = []
+          for item in index.get("objects", {}).values():
+              digest = item["hash"]
+              destination = assets / "objects" / digest[:2] / digest
+              asset_jobs.append((f"https://resources.download.minecraft.net/{digest[:2]}/{digest}", destination, digest))
+
+          jobs = library_jobs + asset_jobs
+          total_expected = sum(
+              int((version.get("libraries", [])[0].get("downloads", {}).get("artifact", {}).get("size", 0)) or 0)
+              for _ in []
+          )
+          if len(asset_jobs) > 100000 or len(library_jobs) > 10000:
+              raise SystemExit("Minecraft metadata exceeds the expected resource inventory bounds.")
+          with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+              futures = [pool.submit(download, url, dest, sha1, 256 * 1024 * 1024) for url, dest, sha1 in jobs]
+              for future in concurrent.futures.as_completed(futures):
+                  future.result()
+
+          print(json.dumps({
+              "minecraft_version": version["id"],
+              "version_json_sha1": version_sha1,
+              "libraries_downloaded": len(library_jobs),
+              "assets_downloaded": len(asset_jobs),
+              "asset_index": index_meta["id"],
+          }, indent=2))
+          PY
+
+      - name: Prepare Horizon 26.3 game resources
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        run: |
+          set -euo pipefail
+          horizon-prepare --prepare \
+            --version-json "$PWD/minecraft-inputs/26.3.json" \
+            --client-jar "$PWD/minecraft-inputs/client.jar" \
+            --server-jar "$PWD/minecraft-inputs/server.jar" \
+            --libraries-dir "$PWD/minecraft-inputs/libraries" \
+            --assets-dir "$PWD/minecraft-inputs/assets" \
+            --root "$PWD/horizon-sdk-source" \
+            --output "$PWD/horizon-resources" \
+            --java-home "$JAVA_HOME" \
+            --complete
+
+      - name: Run the Horizon client and verify gui_render_post actually fires
+        if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        working-directory: horizon-client-api-probe
+        run: |
+          set -euo pipefail
+          export HORIZON_PROBE_MARKER="$GITHUB_WORKSPACE/horizon-client-hook.marker"
+          rm -f "$HORIZON_PROBE_MARKER"
+          xvfb-run -a -s "-screen 0 1280x720x24" bash -euo pipefail -c '
+            (
+              for attempt in $(seq 1 120); do
+                if [ -s "$HORIZON_PROBE_MARKER" ]; then
+                  ffmpeg -y -loglevel error -f x11grab -video_size 1280x720 -i "$DISPLAY" -frames:v 1 "$GITHUB_WORKSPACE/horizon-client-probe.png"
+                  exit 0
+                fi
+                sleep 1
+              done
+              exit 1
+            ) &
+            capture_pid=$!
+            set +e
+            timeout --signal=INT --kill-after=20s 120s cargo horizon-mod run -- --resources "$GITHUB_WORKSPACE/horizon-resources" > "$GITHUB_WORKSPACE/horizon-client.log" 2>&1
+            client_status=$?
+            set -e
+            wait "$capture_pid"
+            if [ ! -s "$HORIZON_PROBE_MARKER" ]; then
+              echo "Horizon client did not invoke gui_render_post."
+              tail -n 160 "$GITHUB_WORKSPACE/horizon-client.log" || true
+              exit 1
+            fi
+            if [ "$client_status" -ne 124 ] && [ "$client_status" -ne 130 ] && [ "$client_status" -ne 0 ]; then
+              echo "Horizon client exited unexpectedly with status $client_status."
+              tail -n 160 "$GITHUB_WORKSPACE/horizon-client.log" || true
+              exit 1
+            fi
+            test -s "$GITHUB_WORKSPACE/horizon-client-probe.png"
+            echo "Horizon 26.3 client hook executed and a HUD screenshot was captured."
+          '
+
+      - name: Upload client runtime evidence
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-26.3-client-runtime-evidence
+          path: |
+            horizon-client.log
+            horizon-client-hook.marker
+            horizon-client-probe.png
+            horizon-client-api-probe/target/horizon-mod/native/**/build.log
+            horizon-resources/horizon-prepare.json
+          if-no-files-found: warn
