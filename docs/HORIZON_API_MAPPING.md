@@ -38,17 +38,19 @@ API source files at the pinned revision include:
 
 ## Client HUD API probe
 
-The workflow `Horizon SDK and client runtime smoke test` creates a minimal native
-mod pinned to this exact SDK. It implements `gui_render_post`, draws a visible
-`HORIZON_API_PROBE_OK` label using the documented `DrawContext`, and writes a
-one-time marker when the hook is invoked. CI runs `cargo horizon-mod check --uses`
-and `cargo horizon-mod build` on every push touching this workflow or document.
+The workflow `Horizon SDK and client runtime smoke test` creates native and
+WebAssembly probe packages pinned to this exact SDK. Both implement
+`gui_render_post` and draw `HORIZON_API_PROBE_OK` through the documented
+`DrawContext`. CI checks host/WASM compatibility and builds both package kinds
+on every push touching the workflow or this document.
 
 A real client launch is separately gated by an explicit Minecraft EULA checkbox.
 When enabled, the workflow prepares the pinned 26.3 resources from Mojang's
-published files, starts the Horizon client under Xvfb/Mesa, waits for the
-`gui_render_post` marker, captures a screenshot, and uploads the client log and
-package. A compile-only success is not reported as a client runtime success.
+published files, starts the official Horizon client under Xvfb/Mesa in its
+account-free `--developer-single-player` mode, loads the WebAssembly probe as a
+dev mod, and uses a screenshot plus OCR to verify the label was actually drawn.
+It uploads the screenshot, client log and `.hmod` packages. A compile-only
+success is not reported as a client runtime success.
 
 ## Platform caveat: Android ARM64
 
