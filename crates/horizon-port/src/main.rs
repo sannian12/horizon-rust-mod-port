@@ -167,7 +167,8 @@ fn collect_hints(
                     || lower.contains("conflict")
                 {
                     push_hint(dependencies, &next, child);
-                } else if lower.contains("entrypoint") || lower == "main" || lower == "initializer" {
+                } else if lower.contains("entrypoint") || lower == "main" || lower == "initializer"
+                {
                     push_hint(entrypoints, &next, child);
                 } else {
                     collect_hints(child, &next, licenses, dependencies, entrypoints);
