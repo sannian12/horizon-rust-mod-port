@@ -275,7 +275,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.accept_minecraft_eula == true
         run: |
           set -euo pipefail
-          "$HORIZON_PREPARE" --prepare \
+          horizon-prepare --prepare \
             --version-json "$PWD/minecraft-inputs/26.3.json" \
             --client-jar "$PWD/minecraft-inputs/client.jar" \
             --server-jar "$PWD/minecraft-inputs/server.jar" \
