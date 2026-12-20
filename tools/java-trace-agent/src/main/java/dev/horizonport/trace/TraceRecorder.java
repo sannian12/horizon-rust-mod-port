@@ -25,6 +25,7 @@ public final class TraceRecorder {
             if (path.getParent() != null) Files.createDirectories(path.getParent());
             writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+            Runtime.getRuntime().addShutdownHook(new Thread(TraceRecorder::close, "horizon-trace-flush"));
         } catch (IOException error) {
             writer = null;
             System.err.println("[horizon-trace] Cannot open trace output: " + error.getMessage());
@@ -46,6 +47,13 @@ public final class TraceRecorder {
         } catch (IOException error) {
             System.err.println("[horizon-trace] Write failed: " + error.getMessage());
         }
+    }
+
+    public static synchronized void close() {
+        if (writer == null) return;
+        try { writer.flush(); writer.close(); }
+        catch (IOException error) { System.err.println("[horizon-trace] Close failed: " + error.getMessage()); }
+        finally { writer = null; }
     }
 
     private static String escape(String value) {
