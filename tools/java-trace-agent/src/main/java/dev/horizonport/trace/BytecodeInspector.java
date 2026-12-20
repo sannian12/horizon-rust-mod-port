@@ -108,6 +108,7 @@ public final class BytecodeInspector {
                     if (state.classes.size() >= MAX_CLASSES || state.classBytes >= MAX_TOTAL_CLASS_BYTES
                         || (entry.getSize() > MAX_CLASS_BYTES)) {
                         state.skippedClasses++;
+                        if (readEntry(zip, 16 * 1024 * 1024, state) == null && state.truncated) break;
                         continue;
                     }
                     byte[] bytes = readEntry(zip, MAX_CLASS_BYTES, state);
