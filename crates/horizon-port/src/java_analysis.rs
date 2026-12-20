@@ -12,6 +12,7 @@ pub struct JavaAnalysis {
     pub parsed_source_files: usize,
     pub syntax_error_files: usize,
     pub syntax_error_paths: Vec<String>,
+    pub syntax_error_details: Vec<SyntaxErrorDetail>,
     pub skipped_oversize_files: usize,
     pub packages: Vec<String>,
     pub imports: Vec<String>,
@@ -22,6 +23,15 @@ pub struct JavaAnalysis {
     pub control_flow: ControlFlowSummary,
     pub feature_evidence: Vec<FeatureEvidence>,
     pub limitations: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SyntaxErrorDetail {
+    pub source_file: String,
+    pub line: usize,
+    pub column: usize,
+    pub node_kind: String,
+    pub excerpt: String,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -138,6 +148,41 @@ fn is_event_like(name: &str, expression: &str) -> bool {
     ]
     .iter()
     .any(|needle| lower.contains(needle))
+}
+
+fn first_syntax_error(node: Node<'_>) -> Option<Node<'_>> {
+    if node.is_error() || node.is_missing() {
+        return Some(node);
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if let Some(error) = first_syntax_error(child) {
+            return Some(error);
+        }
+    }
+    None
+}
+
+fn record_syntax_error(path: &str, source: &str, error: Node<'_>, output: &mut JavaAnalysis) {
+    if output.syntax_error_details.len() >= 2_000 {
+        return;
+    }
+    let position = error.start_position();
+    let excerpt = source
+        .lines()
+        .nth(position.row)
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(240)
+        .collect();
+    output.syntax_error_details.push(SyntaxErrorDetail {
+        source_file: path.to_string(),
+        line: position.row + 1,
+        column: position.column + 1,
+        node_kind: error.kind().to_string(),
+        excerpt,
+    });
 }
 
 fn update_control_flow(kind: &str, summary: &mut ControlFlowSummary) {
@@ -487,6 +532,9 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
         if output.syntax_error_paths.len() < 2_000 {
             output.syntax_error_paths.push(path.to_string());
         }
+        if let Some(error) = first_syntax_error(tree.root_node()) {
+            record_syntax_error(path, source, error, output);
+        }
     }
     output.parsed_source_files += 1;
 
@@ -545,5 +593,8 @@ mod tests {
         analyze_java_source("Broken.java", "class { this is not Java", &mut report);
         assert_eq!(report.parsed_source_files, 1);
         assert_eq!(report.syntax_error_files, 1);
+        assert_eq!(report.syntax_error_details.len(), 1);
+        assert!(report.syntax_error_details[0].line > 0);
+        assert!(!report.syntax_error_details[0].node_kind.is_empty());
     }
 }
