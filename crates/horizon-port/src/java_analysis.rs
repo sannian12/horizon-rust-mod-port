@@ -2,9 +2,9 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use tree_sitter::{Node, Parser};
 
-const MAX_DECLARATIONS_PER_FILE: usize = 20_000;
+const MAX_DECLARATIONS_TOTAL: usize = 20_000;
 const MAX_EVENT_HOOKS: usize = 20_000;
-const MAX_CALLS_PER_FILE: usize = 100_000;
+const MAX_CALL_EDGES_TOTAL: usize = 100_000;
 const MAX_FEATURE_EVIDENCE: usize = 2_000;
 
 #[derive(Debug, Default, Serialize)]
@@ -180,7 +180,7 @@ fn walk_ast(
             } else {
                 format!("{}${}", owner, name)
             };
-            if output.classes.len() < MAX_DECLARATIONS_PER_FILE {
+            if output.classes.len() < MAX_DECLARATIONS_TOTAL {
                 output.classes.push(ClassInfo {
                     source_file: path.to_string(),
                     qualified_name: qualified.clone(),
@@ -196,7 +196,7 @@ fn walk_ast(
     if matches!(kind, "method_declaration" | "constructor_declaration") {
         if let Some(name) = field_text(node, "name", source) {
             next_method = format!("{next_owner}#{name}");
-            if output.methods.len() < MAX_DECLARATIONS_PER_FILE {
+            if output.methods.len() < MAX_DECLARATIONS_TOTAL {
                 output.methods.push(MethodInfo {
                     source_file: path.to_string(),
                     owner: next_owner.clone(),
@@ -220,7 +220,7 @@ fn walk_ast(
         }
     }
 
-    if kind == "method_invocation" && output.call_edges.len() < MAX_CALLS_PER_FILE {
+    if kind == "method_invocation" && output.call_edges.len() < MAX_CALL_EDGES_TOTAL {
         let name = field_text(node, "name", source).unwrap_or("<unknown>");
         let expression = node_text(node, source).trim().to_string();
         let event_like = is_event_like(name, &expression);
