@@ -293,6 +293,7 @@ jobs:
           set -euo pipefail
           mod="$(find target/horizon-mod -maxdepth 1 -type f -name '*.hmod' -print -quit)"
           test -n "$mod"
+          export HORIZON_WASM_MOD="$GITHUB_WORKSPACE/horizon-wasm-api-probe/$mod"
           mkdir -p "$GITHUB_WORKSPACE/horizon-game" "$GITHUB_WORKSPACE/horizon-home"
           xvfb-run -a -s "-screen 0 1280x720x24" bash -euo pipefail -s <<'BASH'
             set +e
@@ -302,7 +303,7 @@ jobs:
               --home "$GITHUB_WORKSPACE/horizon-home" \
               --width 1280 --height 720 \
               --developer-single-player \
-              --dev-mod "$GITHUB_WORKSPACE/horizon-wasm-api-probe/target/horizon-mod/$(basename "$mod")" \
+              --dev-mod "$HORIZON_WASM_MOD" \
               > "$GITHUB_WORKSPACE/horizon-client.log" 2>&1 &
             client_pid=$!
             rendered=false
