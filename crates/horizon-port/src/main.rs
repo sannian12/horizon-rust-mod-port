@@ -651,7 +651,7 @@ mod tests {
 
         let tweaker = super::parse_integration_resource(
             "jade.classtweaker",
-            "classTweaker v1 official\\naccessible field net/minecraft/Foo bar I\\nextendable method net/minecraft/Foo tick ()V\\n",
+            "classTweaker v1 official\naccessible field net/minecraft/Foo bar I\nextendable method net/minecraft/Foo tick ()V\n",
         );
         assert_eq!(tweaker.kind, "class_tweaker");
         assert_eq!(tweaker.entries.len(), 2);
