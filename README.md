@@ -2,7 +2,7 @@
 
 A Rust-first discovery, analysis and reimplementation toolkit for bringing permitted Minecraft Java-mod functionality to Horizon.
 
-> This project does not mechanically translate arbitrary Java bytecode into equivalent Rust. Java JARs are untrusted source artifacts for static inspection only. Runtime behavior must be deliberately reimplemented against Horizon's Rust mod API, then built and checked with the official Horizon toolchain.
+ > This project does not mechanically translate arbitrary Java bytecode into equivalent Rust. Java JARs are untrusted: static inspection never executes them, and optional runtime tracing executes the selected mod only inside a disposable network-isolated container. Runtime evidence is partial; behavior must still be deliberately reimplemented against Horizon's Rust mod API, then built and checked with the official Horizon toolchain.
 
 ## Current status
 
