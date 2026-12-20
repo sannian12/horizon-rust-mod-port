@@ -811,6 +811,7 @@ jobs:
           source_dependency_evidence = json.loads(Path("source-dependency-evidence.json").read_text(encoding="utf-8")) if Path("source-dependency-evidence.json").exists() else []
           trace_events = sum(1 for _ in Path("runtime-trace.jsonl").open(encoding="utf-8")) if Path("runtime-trace.jsonl").exists() else 0
           trace_label = str(trace_status.get("status"))
+          workflow_stages = json.loads(Path("workflow-stage-status.json").read_text(encoding="utf-8")) if Path("workflow-stage-status.json").exists() else {"stages": {}, "failed_stages": []}
           archive_entries = inspection.get("archive_entries", [])
           mixin_entries = [path for path in archive_entries if "mixin" in path.lower() or path.lower().endswith(".accesswidener")]
           native_entries = [path for path in archive_entries if path.lower().endswith((".so", ".dll", ".dylib", ".jnilib"))]
@@ -837,6 +838,7 @@ jobs:
             "project": selected,
             "target": {"minecraft_version": os.environ["MC_VERSION"], "source_loader": os.environ["LOADER"], "horizon_template": os.environ["RUST_TARGET"]},
             "assessment": {
+              "workflow_stage_status": workflow_stages,
               "source_archive_readable": True,
               "java_source_files_in_mod_jar": len(inspection.get("java_source_files", [])),
               "source_repository": source_status,
@@ -961,7 +963,7 @@ jobs:
           Path("RUST_PORT_PLAN.md").write_text("\n".join(plan_lines), encoding="utf-8")
           PY
           mkdir -p handoff
-          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json RUST_PORT_PLAN.md RUST_PORT_PLAN.json search-results.json candidate-ranking.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl client-runtime-status.json client-dependency-evidence.json handoff/
+          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json RUST_PORT_PLAN.md RUST_PORT_PLAN.json search-results.json candidate-ranking.json workflow-stage-status.json static-inspection.json bytecode-analysis.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl client-runtime-status.json client-dependency-evidence.json handoff/
           cp minecraft-server.log minecraft-client.log handoff/ 2>/dev/null || true
           cp -r "$SCAFFOLD_DIR" handoff/rust-scaffold
           (cd handoff && zip -qr ../rust-port-handoff.zip .)
@@ -977,6 +979,7 @@ jobs:
             RUST_PORT_PLAN.json
             search-results.json
             candidate-ranking.json
+            workflow-stage-status.json
             static-inspection.json
             bytecode-analysis.json
             source-analysis.json
