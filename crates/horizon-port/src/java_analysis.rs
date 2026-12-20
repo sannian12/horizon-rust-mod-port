@@ -912,7 +912,7 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
         let mut classes = output.classes.iter().filter(|class| {
             let simple_name = class
                 .qualified_name
-                .rsplit(['.', '
+                .rsplit('.')
                 .next()
                 .unwrap_or(&class.qualified_name);
             class.qualified_name == receiver
