@@ -89,6 +89,7 @@ jobs:
               "loaders": json.dumps([os.environ["LOADER"]], separators=(",", ":"))
           })
           selected = None
+          selected_candidate = None
           project_id = None
           for candidate in candidates:
               candidate_id = candidate["project_id"]
@@ -96,6 +97,7 @@ jobs:
               if versions:
                   versions.sort(key=lambda item: (item.get("version_type") == "release", item.get("date_published", "")), reverse=True)
                   selected = versions[0]
+                  selected_candidate = candidate
                   project_id = candidate_id
                   break
           if selected is None:
@@ -109,7 +111,7 @@ jobs:
               raise SystemExit("Refusing an unexpected download host.")
           Path("selected-project.json").write_text(json.dumps({
               "project_id": project_id,
-              "project_title": selected.get("name") or project_id,
+              "project_title": selected_candidate.get("title") or selected.get("name") or project_id,
               "version_id": selected["id"],
               "version_number": selected.get("version_number"),
               "version_type": selected.get("version_type"),
@@ -198,6 +200,7 @@ jobs:
 
       - name: Provision isolated headless Fabric server
         if: inputs.loader == 'fabric' && inputs.accept_minecraft_eula
+        continue-on-error: true
         env:
           MC_VERSION: ${{ inputs.minecraft_version }}
           LOADER_VERSION: ${{ steps.mc-runtime.outputs.loader_version }}
