@@ -57,3 +57,8 @@ GitHub's `workflow_dispatch` inputs cannot populate a live dropdown from a previ
 ## License
 
 The tooling in this repository is MIT-licensed. This does not change the license of any third-party mod selected for porting; each source project must be reviewed separately.
+
+
+## Analysis safety and report limitations
+
+The inspector performs static ZIP/JAR inspection only. It does not execute Java bytecode, Gradle/Maven builds, embedded scripts, or downloaded dependencies. Its license and dependency findings are metadata hints, not a complete legal or compatibility audit. See [the analysis report contract](docs/ANALYSIS_REPORT.md) for the current fields and next milestones.
