@@ -312,8 +312,6 @@ fn resolve_same_file_calls(output: &mut JavaAnalysis, method_start: usize, call_
         }
     }
 }
-
-
 pub fn resolve_project_calls(output: &mut JavaAnalysis) {
     for edge in &mut output.call_edges {
         if edge.resolved_target.is_some() {
