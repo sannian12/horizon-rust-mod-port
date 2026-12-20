@@ -16,13 +16,27 @@ public final class TraceAgent {
     private TraceAgent() {}
 
     public static void premain(String arguments, Instrumentation instrumentation) {
-        TraceRecorder.configure(arguments == null ? "" : arguments);
-        instrumentation.addTransformer(new ModTransformer(), false);
+        String agentArgs = arguments == null ? "" : arguments;
+        TraceRecorder.configure(agentArgs);
+        instrumentation.addTransformer(new ModTransformer(parseIncludes(agentArgs)), false);
         TraceRecorder.event("agent-start", "java-trace-agent", "premain", "");
     }
 
+    private static Set<String> parseIncludes(String arguments) {
+        Set<String> prefixes = new HashSet<>();
+        for (String part : arguments.split(";")) {
+            if (part.startsWith("include=")) {
+                for (String prefix : part.substring(8).split(",")) {
+                    String normalized = prefix.trim().replace('.', '/');
+                    if (!normalized.isEmpty()) prefixes.add(normalized.endsWith("/") ? normalized : normalized + "/");
+                }
+            }
+        }
+        return prefixes;
+    }
+
     private static final class ModTransformer implements ClassFileTransformer {
-        private final Set<String> ignored = Set.of(
+        private final Set<String> includes;\n\n        private ModTransformer(Set<String> includes) { this.includes = includes; }\n\n        private final Set<String> ignored = Set.of(
             "java/", "javax/", "jdk/", "sun/", "com/sun/",
             "org/objectweb/asm/", "dev/horizonport/trace/",
             "net/minecraft/", "net/fabricmc/", "net/neoforged/",
@@ -37,7 +51,7 @@ public final class TraceAgent {
             ProtectionDomain protectionDomain,
             byte[] classfileBuffer
         ) {
-            if (className == null || ignored.stream().anyMatch(className::startsWith)) return null;
+            if (className == null || ignored.stream().anyMatch(className::startsWith)) return null;\n            if (!includes.isEmpty() && includes.stream().noneMatch(className::startsWith)) return null;
             try {
                 ClassReader reader = new ClassReader(classfileBuffer);
                 ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS) {
