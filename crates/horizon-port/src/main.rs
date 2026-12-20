@@ -4,9 +4,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs::File, io::Read, path::PathBuf, time::Duration};
 
+mod java_analysis;
+use java_analysis::{analyze_java_source, JavaAnalysis};
+
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;
 const MAX_METADATA_BYTES: u64 = 64 * 1024;
 const MAX_INVENTORY_ITEMS: usize = 20_000;
+const MAX_SOURCE_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_TOTAL_SOURCE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Parser)]
 #[command(name = "horizon-port", version, about = "Discover and inspect Java mod artifacts for a Rust port")]
@@ -284,8 +289,30 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
         let name = entry.name().to_string();
         let lower = name.to_ascii_lowercase();
 
-        if lower.ends_with(".java") && java_source_files.len() < MAX_INVENTORY_ITEMS {
-            java_source_files.push(name.clone());
+        if lower.ends_with(".java") {
+            if java_source_files.len() < MAX_INVENTORY_ITEMS {
+                java_source_files.push(name.clone());
+            }
+            let source_size = entry.size();
+            if source_size <= MAX_SOURCE_FILE_BYTES
+                && total_source_bytes.saturating_add(source_size as usize) <= MAX_TOTAL_SOURCE_BYTES
+            {
+                let mut bytes = Vec::with_capacity(source_size as usize);
+                entry
+                    .by_ref()
+                    .take(MAX_SOURCE_FILE_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .with_context(|| format!("read Java source entry {name}"))?;
+                if bytes.len() as u64 <= MAX_SOURCE_FILE_BYTES {
+                    total_source_bytes += bytes.len();
+                    let source = String::from_utf8_lossy(&bytes);
+                    analyze_java_source(&name, &source, &mut java_analysis);
+                } else {
+                    java_analysis.skipped_oversize_files += 1;
+                }
+            } else {
+                java_analysis.skipped_oversize_files += 1;
+            }
         }
         if lower.ends_with(".class") && compiled_class_files.len() < MAX_INVENTORY_ITEMS {
             compiled_class_files.push(name.clone());
@@ -333,7 +360,7 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
             "no license declaration found in recognized metadata or common bundled license filenames; do not assume permission to port".into()
         },
         porting_warning: "This is a static archive inventory, not a complete source, dependency, or legal audit. Inspect the original source repository and transitive dependencies before porting.".into(),
-        note: "Java bytecode and build scripts were not executed. Metadata is capped at 64 KiB per file; source/class inventories are bounded. This report is not a Rust port or a validated .hmod package.".into(),
+        note: "Java bytecode and build scripts were not executed. Java source is parsed with Tree-sitter under per-file and total size limits. Call edges and feature labels are static heuristics, not compiler-grade symbol resolution or runtime proof. This report is not a Rust port or a validated .hmod package.".into(),
     };
     write_json(&report, output)
 }
