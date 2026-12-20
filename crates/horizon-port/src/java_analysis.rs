@@ -488,13 +488,13 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
             .map(|unit| unit.package_name.as_str())
             .unwrap_or("");
         let explicit_imports: Vec<&str> = output
-            .imports
+            .import_bindings
             .iter()
             .filter(|item| item.source_file == edge.source_file && !item.is_static && !item.is_wildcard)
             .map(|item| item.import_name.as_str())
             .collect();
         let wildcard_imports: Vec<&str> = output
-            .imports
+            .import_bindings
             .iter()
             .filter(|item| item.source_file == edge.source_file && item.is_wildcard)
             .map(|item| item.import_name.trim_end_matches(".*"))
@@ -506,7 +506,7 @@ pub fn resolve_project_calls(output: &mut JavaAnalysis) {
                 || (!source_package.is_empty()
                     && class.package_name == source_package
                     && simple_name == receiver)
-                || explicit_imports.iter().any(|name| name == &&class.qualified_name && name.rsplit('.').next() == Some(receiver))
+                || explicit_imports.iter().any(|name| *name == class.qualified_name.as_str() && name.rsplit('.').next() == Some(receiver))
                 || wildcard_imports.iter().any(|package| {
                     class.package_name == *package && simple_name == receiver
                 })
