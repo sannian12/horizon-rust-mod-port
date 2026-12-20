@@ -6,13 +6,10 @@ use std::{fs::File, io::Read, path::PathBuf, time::Duration};
 
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;
 const MAX_METADATA_BYTES: u64 = 64 * 1024;
+const MAX_INVENTORY_ITEMS: usize = 20_000;
 
 #[derive(Parser)]
-#[command(
-    name = "horizon-port",
-    version,
-    about = "Discover and inspect Java mod artifacts for a Rust port"
-)]
+#[command(name = "horizon-port", version, about = "Discover and inspect Java mod artifacts for a Rust port")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -20,7 +17,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Search Modrinth projects.
     Search {
         #[arg(long)]
         query: String,
@@ -31,12 +27,20 @@ enum Command {
         #[arg(long)]
         output: Option<PathBuf>,
     },
-    /// Inspect a downloaded JAR as an archive; never executes its contents.
     Inspect {
         #[arg(long)]
         jar: PathBuf,
         #[arg(long)]
         output: Option<PathBuf>,
+    },
+    /// Generate a project by invoking the official cargo-horizon-mod tool.
+    Scaffold {
+        #[arg(long)]
+        name: String,
+        #[arg(long, value_parser = ["native", "wasm"])]
+        kind: String,
+        #[arg(long, default_value = ".")]
+        output_dir: PathBuf,
     },
 }
 
@@ -76,6 +80,9 @@ struct Inspection {
     archive_entry_count: usize,
     archive_entries: Vec<String>,
     metadata: Vec<MetadataFile>,
+    java_source_files: Vec<String>,
+    compiled_class_files: Vec<String>,
+    bundled_license_files: Vec<String>,
     license_status: String,
     porting_warning: String,
     note: String,
@@ -124,7 +131,7 @@ fn push_hint(output: &mut Vec<String>, key: &str, value: &Value) {
     }
 }
 
-fn collect_metadata_hints(
+fn collect_hints(
     value: &Value,
     path: &str,
     licenses: &mut Vec<String>,
@@ -134,7 +141,11 @@ fn collect_metadata_hints(
     match value {
         Value::Object(map) => {
             for (key, child) in map {
-                let next = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+                let next = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
                 let lower = key.to_ascii_lowercase();
                 if lower.contains("license") {
                     push_hint(licenses, &next, child);
@@ -146,30 +157,39 @@ fn collect_metadata_hints(
                     || lower.contains("conflict")
                 {
                     push_hint(dependencies, &next, child);
-                } else if lower.contains("entrypoint") || lower == "main" || lower == "initializer" {
+                } else if lower.contains("entrypoint")
+                    || lower == "main"
+                    || lower == "initializer"
+                {
                     push_hint(entrypoints, &next, child);
                 } else {
-                    collect_metadata_hints(child, &next, licenses, dependencies, entrypoints);
+                    collect_hints(child, &next, licenses, dependencies, entrypoints);
                 }
             }
         }
         Value::Array(items) => {
             for item in items {
-                collect_metadata_hints(item, path, licenses, dependencies, entrypoints);
+                collect_hints(item, path, licenses, dependencies, entrypoints);
             }
         }
         _ => {}
     }
 }
 
-fn extract_hints(path: &str, content: &str) -> (Vec<String>, Vec<String>) {
+fn extract_hints(path: &str, content: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mut licenses = Vec::new();
     let mut dependencies = Vec::new();
     let mut entrypoints = Vec::new();
 
     if path.ends_with(".json") {
         if let Ok(value) = serde_json::from_str::<Value>(content) {
-            collect_metadata_hints(&value, "", &mut licenses, &mut dependencies, &mut entrypoints);
+            collect_hints(
+                &value,
+                "",
+                &mut licenses,
+                &mut dependencies,
+                &mut entrypoints,
+            );
         }
     }
 
@@ -179,7 +199,7 @@ fn extract_hints(path: &str, content: &str) -> (Vec<String>, Vec<String>) {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if lower.starts_with("license") || lower.starts_with("\\"license\\"") {
+        if lower.starts_with("license") || lower.starts_with("\"license\"") {
             licenses.push(trimmed.to_string());
         }
         if [
@@ -200,7 +220,7 @@ fn extract_hints(path: &str, content: &str) -> (Vec<String>, Vec<String>) {
         list.sort();
         list.dedup();
     }
-    (licenses, dependencies)
+    (licenses, dependencies, entrypoints)
 }
 
 fn search(query: String, limit: u8, project_type: String, output: Option<PathBuf>) -> Result<()> {
@@ -212,7 +232,7 @@ fn search(query: String, limit: u8, project_type: String, output: Option<PathBuf
     }
 
     let client = reqwest::blocking::Client::builder()
-        .user_agent("horizon-rust-mod-port/0.3 (mod discovery)")
+        .user_agent("horizon-rust-mod-port/0.4 (mod discovery)")
         .timeout(Duration::from_secs(30))
         .build()?;
     let facets = format!("[[\"project_type:{}\"]]", project_type);
@@ -227,6 +247,17 @@ fn search(query: String, limit: u8, project_type: String, output: Option<PathBuf
         .error_for_status()?
         .json::<SearchResponse>()?;
     write_json(&response, output)
+}
+
+fn is_license_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    base == "license"
+        || base.starts_with("license.")
+        || base == "copying"
+        || base.starts_with("copying.")
+        || base == "notice"
+        || base.starts_with("notice.")
 }
 
 fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
@@ -244,12 +275,26 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
 
     let mut entries = Vec::with_capacity(archive.len());
     let mut metadata = Vec::new();
+    let mut java_source_files = Vec::new();
+    let mut compiled_class_files = Vec::new();
+    let mut bundled_license_files = Vec::new();
 
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         let name = entry.name().to_string();
+        let lower = name.to_ascii_lowercase();
 
-        let lower_name = name.to_ascii_lowercase();\n        if lower_name.ends_with(".java") && java_source_files.len() < 20_000 {\n            java_source_files.push(name.clone());\n        }\n        if lower_name.ends_with(".class") && compiled_class_files.len() < 50_000 {\n            compiled_class_files.push(name.clone());\n        }\n        if lower_name.ends_with("/license") || lower_name.ends_with("/license.txt")\n            || lower_name == "license" || lower_name == "license.txt"\n            || lower_name.ends_with("/copying") || lower_name == "copying"\n            || lower_name.ends_with("/notice") || lower_name == "notice" {\n            bundled_license_files.push(name.clone());\n        }\n\n        if is_mod_metadata(&name) {
+        if lower.ends_with(".java") && java_source_files.len() < MAX_INVENTORY_ITEMS {
+            java_source_files.push(name.clone());
+        }
+        if lower.ends_with(".class") && compiled_class_files.len() < MAX_INVENTORY_ITEMS {
+            compiled_class_files.push(name.clone());
+        }
+        if is_license_filename(&name) && bundled_license_files.len() < 256 {
+            bundled_license_files.push(name.clone());
+        }
+
+        if is_mod_metadata(&name) {
             let mut bytes = Vec::with_capacity(entry.size().min(MAX_METADATA_BYTES) as usize);
             entry
                 .by_ref()
@@ -257,13 +302,8 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
                 .read_to_end(&mut bytes)
                 .with_context(|| format!("read metadata entry {name}"))?;
             let content = String::from_utf8_lossy(&bytes).into_owned();
-            let (license_hints, dependency_hints) = extract_hints(&name, &content);
-            let mut entrypoint_hints = Vec::new();
-            if name.ends_with(".json") {
-                if let Ok(value) = serde_json::from_str::<Value>(&content) {
-                    collect_metadata_hints(&value, "", &mut Vec::new(), &mut Vec::new(), &mut entrypoint_hints);
-                }
-            }
+            let (license_hints, dependency_hints, entrypoint_hints) =
+                extract_hints(&name, &content);
             metadata.push(MetadataFile {
                 path: name.clone(),
                 content,
@@ -277,33 +317,39 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
         entries.push(name);
     }
 
-    let has_license = metadata.iter().any(|item| !item.license_hints.is_empty());
+    let has_license = metadata.iter().any(|item| !item.license_hints.is_empty())
+        || !bundled_license_files.is_empty();
     let report = Inspection {
         input_file: jar.display().to_string(),
         archive_entry_count: entries.len(),
         archive_entries: entries,
         metadata,
+        java_source_files,
+        compiled_class_files,
+        bundled_license_files,
         license_status: if has_license {
-            "license metadata found; verify the actual license text and permissions".into()
+            "license-related metadata or bundled license filename found; inspect the full license text and source repository".into()
         } else {
-            "no license declaration found in recognized metadata; do not assume permission to port"
-                .into()
+            "no license declaration found in recognized metadata or common bundled license filenames; do not assume permission to port".into()
         },
-        porting_warning: "Metadata hints are not a complete dependency or license audit. Inspect the source repository, full license text, and transitive dependencies before porting.".into(),
-        note: "Static archive inspection only. Java bytecode and build scripts were not executed. Metadata is capped at 64 KiB per file; source and class inventories are bounded. This report is not a Rust port or a validated .hmod package.".into(),\n        java_source_files,\n        compiled_class_files,\n        bundled_license_files,
+        porting_warning: "This is a static archive inventory, not a complete source, dependency, or legal audit. Inspect the original source repository and transitive dependencies before porting.".into(),
+        note: "Java bytecode and build scripts were not executed. Metadata is capped at 64 KiB per file; source/class inventories are bounded. This report is not a Rust port or a validated .hmod package.".into(),
     };
     write_json(&report, output)
 }
 
 fn scaffold(name: String, kind: String, output_dir: PathBuf) -> Result<()> {
     if name.trim().is_empty()
-        || !name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
     {
         bail!("name must contain only ASCII letters, numbers, '_' or '-'");
     }
     if !["native", "wasm"].contains(&kind.as_str()) {
         bail!("kind must be native or wasm");
     }
+
     std::fs::create_dir_all(&output_dir)
         .with_context(|| format!("create {}", output_dir.display()))?;
     let status = std::process::Command::new("cargo")
@@ -322,7 +368,7 @@ fn scaffold(name: String, kind: String, output_dir: PathBuf) -> Result<()> {
         "Created official Horizon {kind} scaffold at {}",
         output_dir.join(&name).display()
     );
-    println!("Next: inspect the generated manifest and pinned SDK before implementing ported features.");
+    println!("Review the generated manifest and pinned SDK before implementing ported features.");
     Ok(())
 }
 
@@ -334,13 +380,18 @@ fn main() -> Result<()> {
             project_type,
             output,
         } => search(query, limit, project_type, output),
-        Command::Inspect { jar, output } => inspect(jar, output),\n        Command::Scaffold { name, kind, output_dir } => scaffold(name, kind, output_dir),
+        Command::Inspect { jar, output } => inspect(jar, output),
+        Command::Scaffold {
+            name,
+            kind,
+            output_dir,
+        } => scaffold(name, kind, output_dir),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_hints, is_mod_metadata};
+    use super::{extract_hints, is_license_filename, is_mod_metadata};
 
     #[test]
     fn recognizes_common_loader_metadata() {
@@ -359,23 +410,31 @@ mod tests {
     }
 
     #[test]
-    fn extracts_license_and_dependency_hints() {
-        let (licenses, dependencies) = extract_hints(
+    fn extracts_nested_json_license_dependencies_and_entrypoints() {
+        let (licenses, dependencies, entrypoints) = extract_hints(
             "fabric.mod.json",
-            r#"{"license":"MIT","depends":{"fabricloader":">=0.15"}}"#,
+            r#"{"license":"MIT","depends":{"fabricloader":">=0.15"},"entrypoints":{"main":["example.Main"]}}"#,
         );
-        assert!(licenses.iter().any(|item| item.contains("license")));
-        // JSON dependency maps are retained in the raw metadata for manual review.
-        assert!(dependencies.is_empty());
+        assert!(licenses.iter().any(|item| item.contains("MIT")));
+        assert!(dependencies.iter().any(|item| item.contains("fabricloader")));
+        assert!(entrypoints.iter().any(|item| item.contains("example.Main")));
     }
 
     #[test]
     fn extracts_toml_style_hints() {
-        let (licenses, dependencies) = extract_hints(
+        let (licenses, dependencies, _) = extract_hints(
             "META-INF/mods.toml",
             "license=\"MIT\"\n[[dependencies.example]]\nmodId=\"forge\"",
         );
         assert!(!licenses.is_empty());
         assert!(!dependencies.is_empty());
+    }
+
+    #[test]
+    fn recognizes_common_license_files() {
+        assert!(is_license_filename("LICENSE"));
+        assert!(is_license_filename("META-INF/NOTICE.txt"));
+        assert!(is_license_filename("COPYING"));
+        assert!(!is_license_filename("assets/license_plate.png"));
     }
 }
