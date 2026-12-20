@@ -1,0 +1,36 @@
+name: Horizon package smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/horizon-package-smoke.yml"
+      - "docs/HORIZON_TARGET.md"
+
+permissions:
+  contents: read
+
+jobs:
+  content-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install official Horizon mod tool
+        run: cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
+      - name: Create a clean content-mod scaffold
+        run: cargo horizon-mod new horizon_port_smoke
+      - name: Build and validate .hmod
+        working-directory: horizon_port_smoke
+        run: |
+          set -euo pipefail
+          cargo horizon-mod build
+          PACKAGE="$(find target/horizon-mod -maxdepth 1 -type f -name '*.hmod' -print -quit)"
+          test -n "$PACKAGE"
+          cargo horizon-mod check "$PACKAGE"
+      - name: Upload validated package
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-content-smoke-package
+          path: horizon_port_smoke/target/horizon-mod/*.hmod
+          if-no-files-found: error
