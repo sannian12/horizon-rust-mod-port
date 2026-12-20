@@ -67,6 +67,7 @@ struct MetadataFile {
     truncated: bool,
     license_hints: Vec<String>,
     dependency_hints: Vec<String>,
+    entrypoint_hints: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -102,30 +103,60 @@ fn is_mod_metadata(path: &str) -> bool {
     .any(|suffix| path.ends_with(suffix))
 }
 
-fn collect_string_values(value: &Value, key_hint: &str, output: &mut Vec<String>) {
+fn push_hint(output: &mut Vec<String>, key: &str, value: &Value) {
+    match value {
+        Value::String(text) if !text.trim().is_empty() => {
+            output.push(format!("{key}: {}", text.trim()));
+        }
+        Value::Number(number) => output.push(format!("{key}: {number}")),
+        Value::Bool(flag) => output.push(format!("{key}: {flag}")),
+        Value::Array(items) => {
+            for item in items {
+                push_hint(output, key, item);
+            }
+        }
+        Value::Object(map) => {
+            for (child_key, child) in map {
+                push_hint(output, &format!("{key}.{child_key}"), child);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_metadata_hints(
+    value: &Value,
+    path: &str,
+    licenses: &mut Vec<String>,
+    dependencies: &mut Vec<String>,
+    entrypoints: &mut Vec<String>,
+) {
     match value {
         Value::Object(map) => {
             for (key, child) in map {
+                let next = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
                 let lower = key.to_ascii_lowercase();
-                let relevant = lower.contains("license")
-                    || lower.contains("depend")
+                if lower.contains("license") {
+                    push_hint(licenses, &next, child);
+                } else if lower.contains("depend")
                     || lower.contains("requir")
                     || lower.contains("suggest")
+                    || lower.contains("recommend")
                     || lower.contains("break")
-                    || lower.contains("conflict");
-                collect_string_values(child, if relevant { key } else { key_hint }, output);
+                    || lower.contains("conflict")
+                {
+                    push_hint(dependencies, &next, child);
+                } else if lower.contains("entrypoint") || lower == "main" || lower == "initializer" {
+                    push_hint(entrypoints, &next, child);
+                } else {
+                    collect_metadata_hints(child, &next, licenses, dependencies, entrypoints);
+                }
             }
         }
         Value::Array(items) => {
             for item in items {
-                collect_string_values(item, key_hint, output);
+                collect_metadata_hints(item, path, licenses, dependencies, entrypoints);
             }
-        }
-        Value::String(text) if !key_hint.is_empty() && !text.trim().is_empty() => {
-            output.push(format!("{key_hint}: {}", text.trim()));
-        }
-        Value::Number(number) if !key_hint.is_empty() => {
-            output.push(format!("{key_hint}: {number}"));
         }
         _ => {}
     }
@@ -134,13 +165,11 @@ fn collect_string_values(value: &Value, key_hint: &str, output: &mut Vec<String>
 fn extract_hints(path: &str, content: &str) -> (Vec<String>, Vec<String>) {
     let mut licenses = Vec::new();
     let mut dependencies = Vec::new();
+    let mut entrypoints = Vec::new();
 
     if path.ends_with(".json") {
         if let Ok(value) = serde_json::from_str::<Value>(content) {
-            collect_string_values(&value, "", &mut licenses);
-            // Keep only license-related hints in this list; dependency keys are
-            // separately scanned by the line-based fallback below.
-            licenses.retain(|item| item.to_ascii_lowercase().contains("license"));
+            collect_metadata_hints(&value, "", &mut licenses, &mut dependencies, &mut entrypoints);
         }
     }
 
@@ -150,30 +179,27 @@ fn extract_hints(path: &str, content: &str) -> (Vec<String>, Vec<String>) {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if lower.starts_with("license") || lower.starts_with("\"license\"") {
+        if lower.starts_with("license") || lower.starts_with("\\"license\\"") {
             licenses.push(trimmed.to_string());
         }
         if [
-            "depends",
-            "depends_on",
-            "dependencies",
-            "requires",
-            "suggests",
-            "recommends",
-            "breaks",
-            "conflicts",
+            "depends", "depends_on", "dependencies", "requires", "suggests",
+            "recommends", "breaks", "conflicts", "modid",
         ]
         .iter()
         .any(|key| lower.starts_with(key))
         {
             dependencies.push(trimmed.to_string());
         }
+        if lower.starts_with("entrypoints") || lower.starts_with("modid") {
+            entrypoints.push(trimmed.to_string());
+        }
     }
 
-    licenses.sort();
-    licenses.dedup();
-    dependencies.sort();
-    dependencies.dedup();
+    for list in [&mut licenses, &mut dependencies, &mut entrypoints] {
+        list.sort();
+        list.dedup();
+    }
     (licenses, dependencies)
 }
 
@@ -232,12 +258,19 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
                 .with_context(|| format!("read metadata entry {name}"))?;
             let content = String::from_utf8_lossy(&bytes).into_owned();
             let (license_hints, dependency_hints) = extract_hints(&name, &content);
+            let mut entrypoint_hints = Vec::new();
+            if name.ends_with(".json") {
+                if let Ok(value) = serde_json::from_str::<Value>(&content) {
+                    collect_metadata_hints(&value, "", &mut Vec::new(), &mut Vec::new(), &mut entrypoint_hints);
+                }
+            }
             metadata.push(MetadataFile {
                 path: name.clone(),
                 content,
                 truncated: entry.size() > MAX_METADATA_BYTES,
                 license_hints,
                 dependency_hints,
+                entrypoint_hints,
             });
         }
 
