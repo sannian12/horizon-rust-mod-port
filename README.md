@@ -122,7 +122,7 @@ This project helps discover Minecraft Java mods, inspect JARs and source reposit
 - [ ] Full compiler-grade Java type, inheritance/interface, and data-flow analysis.
 - [ ] Mixin target remapping, injection-point validation, and complete runtime semantics.
 - [ ] Feature-specific gameplay actions, HUD comparison, and regression tests.
-- [ ] Complete Rust feature implementation against verified Horizon SDK APIs.
+- [x] Verified Horizon 26.3 SDK pin and Jade-to-Horizon API mapping document.\n- [x] Automated Horizon native API compile/build probe; optional EULA-gated Horizon client hook runtime test.\n- [ ] Complete Rust feature implementation against verified Horizon SDK APIs.
 - [ ] In-game compatibility validation and final `.hmod` release.
 
 ## Horizon compatibility
@@ -130,7 +130,7 @@ This project helps discover Minecraft Java mods, inspect JARs and source reposit
 Horizon uses `.hmod` content packages and supports native Rust and WebAssembly mods. Fabric, Forge, and NeoForge Java JARs do not run directly on Horizon. Textures, sounds, configuration, and declarative data may be reusable; Java behavior must be reimplemented with the official Horizon Rust API.
 
 Read the platform and workflow documentation:
-- [Horizon target and official packaging](docs/HORIZON_TARGET.md)
+- [Horizon target and official packaging](docs/HORIZON_TARGET.md)\n- [Verified Horizon 26.3 API mapping](docs/HORIZON_API_MAPPING.md)
 - [Porting workflow](docs/PORTING_WORKFLOW.md)
 - [Java AST analysis](docs/JAVA_AST_ANALYSIS.md)
 - [Java runtime tracing](docs/JAVA_RUNTIME_TRACE.md)
@@ -141,7 +141,7 @@ Read the platform and workflow documentation:
 - `crates/horizon-port`: Rust discovery, JAR inspection, and analysis CLI.
 - `.github/workflows/one-click-port-assessment.yml`: one-click assessment and Rust scaffold workflow.
 - `.github/workflows/ci.yml`: formatting, tests, Clippy, and build checks.
-- `.github/workflows/horizon-package-smoke.yml`: official Horizon package smoke test.
+- `.github/workflows/horizon-package-smoke.yml`: official Horizon package smoke test.\n- `.github/workflows/horizon-sdk-client-smoke.yml`: pinned 26.3 SDK API build and EULA-gated client runtime probe.
 - `.github/workflows/java-runtime-trace-smoke.yml`: Java Agent fixture test.
 - `docs/`: platform, analysis, safety, and porting documentation.
 
