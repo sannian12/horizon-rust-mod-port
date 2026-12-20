@@ -41,8 +41,11 @@ API source files at the pinned revision include:
 The workflow `Horizon SDK and client runtime smoke test` creates native and
 WebAssembly probe packages pinned to this exact SDK. Both implement
 `gui_render_post` and draw `HORIZON_API_PROBE_OK` through the documented
-`DrawContext`. CI checks host/WASM compatibility and builds both package kinds
-on every push touching the workflow or this document.
+`DrawContext`. CI checks host/WASM API compatibility and packages both project kinds on every
+push touching the workflow or this document. The native `.hmod` contains its
+Rust source for the launcher's separate `horizon-launcher native-build` step; it
+is not a pre-linked native executable. The WASM `.hmod` contains the compiled
+`mod.wasm` used by the client smoke test.
 
 A real client launch is separately gated by two explicit workflow confirmations:
 the user must own Minecraft Java Edition and accept the Minecraft EULA. When both
