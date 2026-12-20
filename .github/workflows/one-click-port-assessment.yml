@@ -420,7 +420,7 @@ jobs:
           if not server_log.exists(): server_log.write_text("No headless server log was produced. See runtime-trace-status.json.", encoding="utf-8")
           defaults = {
               "search-results.json": {"hits": [], "total_hits": 0},
-              "bytecode-analysis.json": {"class_count": 0, "method_count": 0, "method_call_edges": 0, "classes": [], "methods": [], "method_calls": [], "limitations": ["Bytecode inventory did not complete."]},
+              "bytecode-analysis.json": {"class_count": 0, "method_count": 0, "method_call_edges": 0, "archives_scanned": 0, "nested_archive_count": 0, "truncated": false, "classes": [], "methods": [], "method_calls": [], "limitations": ["Bytecode inventory did not complete."]},
               "source-analysis.json": {"java_source_files": [], "java_analysis": {"parsed_source_files": 0, "feature_evidence": [], "methods": [], "classes": [], "call_edges": [], "event_hooks": []}},
               "source-repository-status.json": {"status": "unavailable"},
               "source-repository.json": {},
@@ -530,7 +530,14 @@ jobs:
                 "methods": bytecode_analysis.get("method_count", 0),
                 "method_call_edges": bytecode_analysis.get("method_call_edges", 0),
                 "field_access_edges": bytecode_analysis.get("field_access_edges", 0),
-                "skipped_classes": bytecode_analysis.get("skipped_classes", 0)
+                "skipped_classes": bytecode_analysis.get("skipped_classes", 0),
+                "archives_scanned": bytecode_analysis.get("archives_scanned", 0),
+                "nested_archive_count": bytecode_analysis.get("nested_archive_count", 0),
+                "nested_archive_bytes": bytecode_analysis.get("nested_archive_bytes", 0),
+                "max_nested_depth_reached": bytecode_analysis.get("max_nested_depth_reached", 0),
+                "truncated": bytecode_analysis.get("truncated", False),
+                "parse_errors": len(bytecode_analysis.get("parse_errors", [])),
+                "archive_errors": len(bytecode_analysis.get("archive_errors", []))
               },
               "archive_entries": inspection.get("archive_entry_count"),
               "license_hints": license_hints,
