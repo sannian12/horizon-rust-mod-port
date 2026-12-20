@@ -433,6 +433,16 @@ jobs:
           license_hints = [hint for item in metadata for hint in item.get("license_hints", [])]
           dependencies = [hint for item in metadata for hint in item.get("dependency_hints", [])]
           trace_status = json.loads(Path("runtime-trace-status.json").read_text(encoding="utf-8")) if Path("runtime-trace-status.json").exists() else {"status":"not_run"}
+          source_status = json.loads(Path("source-repository-status.json").read_text(encoding="utf-8")) if Path("source-repository-status.json").exists() else {"status":"unavailable"}
+          try:
+              source_analysis = json.loads(Path("source-analysis.json").read_text(encoding="utf-8"))
+          except Exception:
+              source_analysis = {}
+          source_java_analysis = source_analysis.get("java_analysis", {})
+          source_java_files = source_analysis.get("java_source_files", [])
+          feature_evidence = source_java_analysis.get("feature_evidence", [])
+          source_license_evidence = json.loads(Path("source-license-evidence.json").read_text(encoding="utf-8")) if Path("source-license-evidence.json").exists() else []
+          source_dependency_evidence = json.loads(Path("source-dependency-evidence.json").read_text(encoding="utf-8")) if Path("source-dependency-evidence.json").exists() else []
           trace_events = sum(1 for _ in Path("runtime-trace.jsonl").open(encoding="utf-8")) if Path("runtime-trace.jsonl").exists() else 0
           trace_label = str(trace_status.get("status"))
           archive_entries = inspection.get("archive_entries", [])
@@ -440,7 +450,8 @@ jobs:
           native_entries = [path for path in archive_entries if path.lower().endswith((".so", ".dll", ".dylib", ".jnilib"))]
           service_entries = [path for path in archive_entries if path.startswith("META-INF/services/")]
           license_files = inspection.get("bundled_license_files", [])
-          if not license_hints and not license_files:
+          declared_license = selected.get("project_license")
+          if not declared_license and not license_hints and not license_files and not source_license_evidence:
               portability = "blocked_pending_license_or_permission"
           elif native_entries:
               portability = "high_risk_native_code_dependency"
@@ -449,7 +460,7 @@ jobs:
           else:
               portability = "candidate_for_feature_mapping_not_proven"
           risk_flags = []
-          if not license_hints and not license_files: risk_flags.append("no_license_evidence_found")
+          if not declared_license and not license_hints and not license_files and not source_license_evidence: risk_flags.append("no_license_evidence_found")
           if mixin_entries: risk_flags.append("mixin_or_access_widener_present")
           if native_entries: risk_flags.append("bundled_native_library_present")
           if service_entries: risk_flags.append("java_service_loader_extensions_present")
@@ -460,7 +471,21 @@ jobs:
             "target": {"minecraft_version": os.environ["MC_VERSION"], "source_loader": os.environ["LOADER"], "horizon_template": os.environ["RUST_TARGET"]},
             "assessment": {
               "source_archive_readable": True,
-              "java_source_files": len(inspection.get("java_source_files", [])),
+              "java_source_files_in_mod_jar": len(inspection.get("java_source_files", [])),
+              "source_repository": source_status,
+              "java_source_files_in_repository": len(source_java_files),
+              "java_ast": {
+                "parsed_source_files": source_java_analysis.get("parsed_source_files", 0),
+                "syntax_error_files": source_java_analysis.get("syntax_error_files", 0),
+                "classes": len(source_java_analysis.get("classes", [])),
+                "methods": len(source_java_analysis.get("methods", [])),
+                "call_edges": len(source_java_analysis.get("call_edges", [])),
+                "event_hooks": len(source_java_analysis.get("event_hooks", [])),
+                "feature_evidence": feature_evidence
+              },
+              "source_license_files": len(source_license_evidence),
+              "source_dependency_files": len(source_dependency_evidence),
+              "declared_project_license": declared_license,
               "compiled_class_files": len(inspection.get("compiled_class_files", [])),
               "archive_entries": inspection.get("archive_entry_count"),
               "license_hints": license_hints,
@@ -516,7 +541,7 @@ jobs:
           Path("PORT_ASSESSMENT.md").write_text("\n".join(lines), encoding="utf-8")
           PY
           mkdir -p handoff
-          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json static-inspection.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
+          cp PORT_ASSESSMENT.md PORT_ASSESSMENT.json static-inspection.json source-analysis.json source-repository-status.json source-repository.json source-license-evidence.json source-dependency-evidence.json selected-project.json runtime-trace-status.json runtime-trace.jsonl handoff/
           cp minecraft-server.log handoff/ 2>/dev/null || true
           cp -r "$SCAFFOLD_DIR" handoff/rust-scaffold
           (cd handoff && zip -qr ../rust-port-handoff.zip .)
@@ -529,6 +554,10 @@ jobs:
             PORT_ASSESSMENT.md
             PORT_ASSESSMENT.json
             static-inspection.json
+            source-analysis.json
+            source-repository-status.json
+            source-license-evidence.json
+            source-dependency-evidence.json
             selected-project.json
             runtime-trace-status.json
             runtime-trace.jsonl
