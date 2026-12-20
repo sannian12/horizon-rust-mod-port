@@ -110,6 +110,18 @@ fn is_mod_metadata(path: &str) -> bool {
     .any(|suffix| path.ends_with(suffix))
 }
 
+fn is_mod_metadata(path: &str) -> bool {
+    [
+        "fabric.mod.json",
+        "quilt.mod.json",
+        "mods.toml",
+        "mcmod.info",
+        "neoforge.mods.toml",
+    ]
+    .iter()
+    .any(|suffix| path.ends_with(suffix))
+}
+
 fn push_hint(output: &mut Vec<String>, key: &str, value: &Value) {
     match value {
         Value::String(text) if !text.trim().is_empty() => {
