@@ -317,21 +317,19 @@ fn class_literal_values(arguments: &str) -> Vec<String> {
 }
 
 fn named_value_token(arguments: &str, key: &str) -> Option<String> {
-    arguments
-        .split([',', ')'])
-        .find_map(|part| {
-            let value = part
-                .trim()
-                .strip_prefix(key)?
-                .trim()
-                .strip_prefix('=')?
-                .trim();
-            if value.is_empty() {
-                None
-            } else {
-                Some(value.trim_matches('"').to_string())
-            }
-        })
+    arguments.split([',', ')']).find_map(|part| {
+        let value = part
+            .trim()
+            .strip_prefix(key)?
+            .trim()
+            .strip_prefix('=')?
+            .trim();
+        if value.is_empty() {
+            None
+        } else {
+            Some(value.trim_matches('"').to_string())
+        }
+    })
 }
 
 fn first_string_literal(arguments: &str) -> Option<String> {
