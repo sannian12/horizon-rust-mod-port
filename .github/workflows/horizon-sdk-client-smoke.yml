@@ -205,10 +205,6 @@ jobs:
               asset_jobs.append((f"https://resources.download.minecraft.net/{digest[:2]}/{digest}", destination, digest))
 
           jobs = library_jobs + asset_jobs
-          total_expected = sum(
-              int((version.get("libraries", [])[0].get("downloads", {}).get("artifact", {}).get("size", 0)) or 0)
-              for _ in []
-          )
           if len(asset_jobs) > 100000 or len(library_jobs) > 10000:
               raise SystemExit("Minecraft metadata exceeds the expected resource inventory bounds.")
           with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
