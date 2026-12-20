@@ -1,0 +1,177 @@
+use serde::Serialize;
+use std::collections::BTreeMap;
+use tree_sitter::{Node, Parser};
+
+const MAX_DECLARATIONS_PER_FILE: usize = 20_000;
+const MAX_CALLS_PER_FILE: usize = 100_000;
+
+#[derive(Debug, Default, Serialize)]
+pub struct JavaAnalysis {
+    pub parsed_source_files: usize,
+    pub syntax_error_files: usize,
+    pub skipped_oversize_files: usize,
+    pub packages: Vec<String>,
+    pub imports: Vec<String>,
+    pub classes: Vec<ClassInfo>,
+    pub methods: Vec<MethodInfo>,
+    pub call_edges: Vec<CallEdge>,
+    pub event_hooks: Vec<EventHook>,
+    pub feature_evidence: Vec<FeatureEvidence>,
+    pub limitations: Vec<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct ClassInfo { pub source_file: String, pub qualified_name: String, pub kind: String, pub line: usize, pub annotations: Vec<String> }
+#[derive(Debug, Serialize)]
+pub struct MethodInfo { pub source_file: String, pub owner: String, pub name: String, pub line: usize, pub annotations: Vec<String> }
+#[derive(Debug, Serialize)]
+pub struct CallEdge { pub source_file: String, pub caller: String, pub callee_expression: String, pub line: usize, pub event_like: bool }
+#[derive(Debug, Serialize)]
+pub struct EventHook { pub source_file: String, pub owner: String, pub method: String, pub line: usize, pub reason: String }
+#[derive(Debug, Serialize)]
+pub struct FeatureEvidence { pub feature: String, pub evidence_count: usize, pub examples: Vec<String> }
+
+fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str { node.utf8_text(source.as_bytes()).unwrap_or("") }
+fn field_text<'a>(node: Node<'_>, field: &str, source: &'a str) -> Option<&'a str> {
+    node.child_by_field_name(field).map(|child| node_text(child, source))
+}
+fn annotation_hints(node: Node<'_>, source: &str) -> Vec<String> {
+    let mut annotations = Vec::new();
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "modifiers" {
+            for token in node_text(child, source).split_whitespace().filter(|part| part.starts_with('@')) {
+                let cleaned = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.');
+                if !cleaned.is_empty() { annotations.push(cleaned.to_string()); }
+            }
+        }
+    }
+    annotations.sort(); annotations.dedup(); annotations
+}
+fn is_event_like(name: &str, expression: &str) -> bool {
+    let lower = format!("{name} {expression}").to_ascii_lowercase();
+    ["register", "listener", "subscribe", "event", "callback", "hook", "onclient", "onserver", "onrender", "onregister", "addlistener", "registerevent", "registerfor"]
+        .iter().any(|needle| lower.contains(needle))
+}
+fn walk_ast(node: Node<'_>, source: &str, path: &str, owner: &str, method: &str, output: &mut JavaAnalysis) {
+    let kind = node.kind();
+    let mut next_owner = owner.to_string();
+    let mut next_method = method.to_string();
+    if matches!(kind, "class_declaration" | "interface_declaration" | "enum_declaration" | "record_declaration" | "annotation_type_declaration") {
+        if let Some(name) = field_text(node, "name", source) {
+            let qualified = if owner.is_empty() { name.to_string() } else { format!("{owner}${name}") };
+            if output.classes.len() < MAX_DECLARATIONS_PER_FILE {
+                output.classes.push(ClassInfo { source_file: path.to_string(), qualified_name: qualified.clone(), kind: kind.trim_end_matches("_declaration").to_string(), line: node.start_position().row + 1, annotations: annotation_hints(node, source) });
+            }
+            next_owner = qualified;
+        }
+    }
+    if matches!(kind, "method_declaration" | "constructor_declaration") {
+        if let Some(name) = field_text(node, "name", source) {
+            next_method = format!("{next_owner}#{name}");
+            if output.methods.len() < MAX_DECLARATIONS_PER_FILE {
+                output.methods.push(MethodInfo { source_file: path.to_string(), owner: next_owner.clone(), name: name.to_string(), line: node.start_position().row + 1, annotations: annotation_hints(node, source) });
+            }
+        }
+    }
+    if kind == "package_declaration" || kind == "import_declaration" {
+        let value = node_text(node, source).trim().trim_end_matches(';').to_string();
+        if kind == "package_declaration" && !output.packages.contains(&value) { output.packages.push(value); }
+        else if kind == "import_declaration" && output.imports.len() < 50_000 { output.imports.push(value); }
+    }
+    if kind == "method_invocation" && output.call_edges.len() < MAX_CALLS_PER_FILE {
+        let name = field_text(node, "name", source).unwrap_or("<unknown>");
+        let expression = node_text(node, source).trim().to_string();
+        let event_like = is_event_like(name, &expression);
+        let line = node.start_position().row + 1;
+        let caller = if next_method.is_empty() { format!("{next_owner}#<initializer>") } else { next_method.clone() };
+        output.call_edges.push(CallEdge { source_file: path.to_string(), caller: caller.clone(), callee_expression: expression, line, event_like });
+        if event_like {
+            output.event_hooks.push(EventHook { source_file: path.to_string(), owner: next_owner.clone(), method: caller, line, reason: format!("method invocation resembles event/listener registration: {name}") });
+        }
+    }
+    if matches!(kind, "marker_annotation" | "annotation") {
+        let annotation = node_text(node, source);
+        let lower = annotation.to_ascii_lowercase();
+        if lower.contains("subscribe") || lower.contains("event") || lower.contains("callback") {
+            output.event_hooks.push(EventHook { source_file: path.to_string(), owner: next_owner.clone(), method: if next_method.is_empty() { next_owner.clone() } else { next_method.clone() }, line: node.start_position().row + 1, reason: format!("event-related annotation: {}", annotation.trim()) });
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) { walk_ast(child, source, path, &next_owner, &next_method, output); }
+}
+fn feature_patterns() -> &'static [(&'static str, &'static [&'static str])] {
+    &[
+        ("HUD / overlay rendering", &["render", "overlay", "hud", "tooltip", "screen", "drawcontext"]),
+        ("Block / world inspection", &["blockstate", "blockentity", "level", "world", "blockpos", "raycast"]),
+        ("Entity inspection", &["entity", "livingentity", "player", "mob", "attributes"]),
+        ("Item / inventory inspection", &["itemstack", "inventory", "container", "slot", "itemhandler"]),
+        ("Fluid / energy integrations", &["fluid", "energy", "capability", "storag"]),
+        ("Event-driven lifecycle", &["event", "callback", "listener", "register", "subscribe"]),
+        ("Networking / synchronization", &["packet", "payload", "network", "channel", "sync", "codec"]),
+        ("Configuration / preferences", &["config", "option", "setting", "keybinding"]),
+        ("Mixin / bytecode injection", &["mixin", "inject", "redirect", "modifyarg", "wrapoperation"]),
+        ("Registry / extension API", &["registry", "plugin", "provider", "extension", "register"]),
+        ("Server-side data access", &["serverlevel", "serverplayer", "serverside"]),
+        ("Commands / permissions", &["command", "permission", "argument", "dispatcher"]),
+    ]
+}
+fn collect_feature_evidence(path: &str, source: &str, output: &mut JavaAnalysis) {
+    let mut counts: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
+    for (feature, patterns) in feature_patterns() {
+        for (line_index, line) in source.lines().enumerate() {
+            let lower = line.to_ascii_lowercase();
+            if patterns.iter().any(|pattern| lower.contains(pattern)) {
+                let entry = counts.entry(feature).or_insert((0, Vec::new()));
+                entry.0 += 1;
+                if entry.1.len() < 3 { entry.1.push(format!("{path}:{}: {}", line_index + 1, line.trim())); }
+            }
+        }
+    }
+    for (feature, (evidence_count, examples)) in counts {
+        output.feature_evidence.push(FeatureEvidence { feature: feature.to_string(), evidence_count, examples });
+    }
+}
+pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) {
+    let mut parser = Parser::new();
+    if parser.set_language(&tree_sitter_java::LANGUAGE.into()).is_err() { output.syntax_error_files += 1; return; }
+    let Some(tree) = parser.parse(source, None) else { output.syntax_error_files += 1; return; };
+    if tree.root_node().has_error() { output.syntax_error_files += 1; }
+    output.parsed_source_files += 1;
+    walk_ast(tree.root_node(), source, path, "", "", output);
+    collect_feature_evidence(path, source, output);
+}
+#[cfg(test)]
+mod tests {
+    use super::{analyze_java_source, JavaAnalysis};
+    #[test]
+    fn extracts_java_ast_declarations_and_calls() {
+        let source = r#"
+            package example;
+            import net.fabricmc.fabric.api.event.Event;
+            class Demo {
+                @SubscribeEvent
+                void register() {
+                    Event.register(this::onTick);
+                    refreshHud();
+                }
+                void onTick() {}
+                void refreshHud() {}
+            }
+        "#;
+        let mut report = JavaAnalysis::default();
+        analyze_java_source("Demo.java", source, &mut report);
+        assert_eq!(report.parsed_source_files, 1);
+        assert!(report.classes.iter().any(|item| item.qualified_name == "Demo"));
+        assert!(report.methods.iter().any(|item| item.name == "register"));
+        assert!(report.call_edges.iter().any(|item| item.callee_expression.contains("Event.register")));
+        assert!(!report.event_hooks.is_empty());
+        assert!(report.feature_evidence.iter().any(|item| item.feature == "HUD / overlay rendering"));
+    }
+    #[test]
+    fn reports_invalid_java_without_panicking() {
+        let mut report = JavaAnalysis::default();
+        analyze_java_source("Broken.java", "class { this is not Java", &mut report);
+        assert_eq!(report.parsed_source_files, 1);
+        assert_eq!(report.syntax_error_files, 1);
+    }
+}
