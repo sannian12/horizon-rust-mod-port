@@ -1,0 +1,45 @@
+name: Analyze Jade Java source (AST)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Jade source branch or tag
+        required: true
+        default: 26.3-fabric
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate source ref and download official Jade source
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "Invalid source ref"
+            exit 1
+          fi
+          curl --fail --location --retry 3 --max-filesize 104857600 \
+            "https://codeload.github.com/Snownee/Jade/zip/refs/heads/$SOURCE_REF" \
+            --output jade-source.zip
+          unzip -t jade-source.zip
+      - name: Run bounded Rust AST and semantic-evidence analysis
+        run: |
+          cargo run --release -p horizon-port -- inspect \
+            --jar jade-source.zip \
+            --output jade-ast-analysis.json
+      - name: Publish analysis report
+        uses: actions/upload-artifact@v4
+        with:
+          name: jade-${{ inputs.source_ref }}-java-ast-analysis
+          path: jade-ast-analysis.json
+          if-no-files-found: error
