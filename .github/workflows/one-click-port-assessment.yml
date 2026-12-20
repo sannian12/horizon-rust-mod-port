@@ -33,6 +33,11 @@ on:
         options:
           - native
           - wasm
+      horizon_build:
+        description: Exact official Horizon SDK build commit (26.3 is pinned automatically when empty)
+        required: false
+        default: ""
+        type: string
       accept_minecraft_eula:
         description: I agree to the Minecraft EULA for temporary headless server and client tests
         required: true
@@ -787,22 +792,45 @@ jobs:
               if not path.exists(): path.write_text(json.dumps(value, indent=2), encoding="utf-8")
           PY
 
-      - name: Generate official Horizon Rust scaffold
+      - name: Generate and validate official Horizon Rust scaffold
         env:
           PROJECT_ID: ${{ inputs.project_id }}
           RUST_TARGET: ${{ inputs.rust_target }}
+          MC_VERSION: ${{ inputs.minecraft_version }}
+          HORIZON_BUILD_INPUT: ${{ inputs.horizon_build }}
         run: |
           set -euo pipefail
-          cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
+          if [ -n "$HORIZON_BUILD_INPUT" ]; then
+            HORIZON_BUILD="$HORIZON_BUILD_INPUT"
+          elif [ "$MC_VERSION" = "26.3" ]; then
+            HORIZON_BUILD="7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
+          else
+            echo "No verified Horizon SDK build is mapped to Minecraft $MC_VERSION. Supply an exact horizon_build commit."
+            exit 1
+          fi
+          git clone --filter=blob:none --no-checkout https://github.com/horizon-rust/horizon.git horizon-sdk-source
+          git -C horizon-sdk-source checkout --detach "$HORIZON_BUILD"
           python3 - <<'PY'
-          import json, re
+          import json, os, re
           from pathlib import Path
+          target = os.environ["MC_VERSION"]
+          lock = json.loads(Path("horizon-sdk-source/research-lock.json").read_text(encoding="utf-8"))
+          pinned = lock.get("minecraft", {}).get("version")
+          if pinned != target:
+              raise SystemExit(f"Horizon SDK {os.environ['HORIZON_BUILD']} targets Minecraft {pinned}, not {target}.")
           data = json.loads(Path("selected-project.json").read_text(encoding="utf-8"))
           slug = re.sub(r"[^a-z0-9_-]+", "_", (data.get("project_title") or "ported_mod").lower()).strip("_")
-          slug = (slug[:36] or "ported_mod")
-          Path("scaffold-name.txt").write_text("rust_" + slug, encoding="utf-8")
+          Path("scaffold-name.txt").write_text("rust_" + (slug[:36] or "ported_mod"), encoding="utf-8")
           PY
-          cargo horizon-mod new "$(cat scaffold-name.txt)" --template "${RUST_TARGET}"
+          echo "HORIZON_BUILD=$HORIZON_BUILD" >> "$GITHUB_ENV"
+          cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$HORIZON_BUILD" cargo-horizon-mod
+          cargo horizon-mod new "$(cat scaffold-name.txt)" --template "$RUST_TARGET" --horizon "$HORIZON_BUILD"
+          (
+            cd "$(cat scaffold-name.txt)"
+            cargo horizon-mod check --uses
+            cargo horizon-mod build
+            test -n "$(find target/horizon-mod -maxdepth 1 -type f -name '*.hmod' -print -quit)"
+          )
           echo "SCAFFOLD_DIR=$(cat scaffold-name.txt)" >> "$GITHUB_ENV"
 
       - name: Build assessment and porting handoff report
@@ -810,6 +838,7 @@ jobs:
           MC_VERSION: ${{ inputs.minecraft_version }}
           LOADER: ${{ inputs.loader }}
           RUST_TARGET: ${{ inputs.rust_target }}
+          HORIZON_BUILD: ${{ env.HORIZON_BUILD }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -864,7 +893,7 @@ jobs:
           feature_lines = ["- {}: {} static evidence hits".format(item.get("feature"), item.get("evidence_count")) for item in feature_evidence]
           report = {
             "project": selected,
-            "target": {"minecraft_version": os.environ["MC_VERSION"], "source_loader": os.environ["LOADER"], "horizon_template": os.environ["RUST_TARGET"]},
+            "target": {"minecraft_version": os.environ["MC_VERSION"], "source_loader": os.environ["LOADER"], "horizon_template": os.environ["RUST_TARGET"], "horizon_sdk_build": os.environ["HORIZON_BUILD"]},
             "assessment": {
               "workflow_stage_status": workflow_stages,
               "source_archive_readable": True,
@@ -923,7 +952,8 @@ jobs:
               "Review the complete source license, notices, attribution and every bundled/transitive dependency before creating a derivative or redistributing it.",
               "Inspect the full source repository and resolve external APIs, Mixin targets, reflection, native libraries and build-time code generation.",
               "Add feature-specific client player-action replay and assertions; the current isolated client harness proves boot/world-load only and does not prove Jade HUD or interaction parity.",
-              "Map every feature to a documented API in the exact Horizon SDK pinned by the generated scaffold.",
+              "Map every feature to a documented API in the exact Horizon SDK pinned by the generated scaffold; use docs/HORIZON_API_MAPPING.md as the verified 26.3 baseline.",
+              "Run the separate Horizon SDK and client runtime smoke workflow to verify the actual Horizon client hook path; the existing Java-loader client smoke test is not a Horizon runtime test.",
               "Implement and test each feature in Rust, then run the official Horizon check/build and target-game verification."
             ],
             "limitations": [
