@@ -456,6 +456,11 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
                 .read_to_end(&mut bytes)
                 .with_context(|| format!("read metadata entry {name}"))?;
             let content = String::from_utf8_lossy(&bytes).into_owned();
+            if content.contains("\"mixins\"")
+                && integration_resources.len() < MAX_INTEGRATION_EVIDENCE_ITEMS
+            {
+                integration_resources.push(parse_integration_resource(&name, &content));
+            }
             let (license_hints, dependency_hints, entrypoint_hints) =
                 extract_hints(&name, &content);
             metadata.push(MetadataFile {
