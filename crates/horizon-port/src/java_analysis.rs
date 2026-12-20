@@ -1282,6 +1282,7 @@ mod tests {
             r#"package example;
                 @Mixin(targets = "net.minecraft.client.gui.Gui")
                 class MixinHud {
+                    @Shadow private int targetField;
                     @Inject(method = {"render", "renderOverlay"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Gui;draw()V", ordinal = 1, shift = At.Shift.AFTER), cancellable = true)
                     void inject() {}
                 }"#,
@@ -1313,6 +1314,7 @@ mod tests {
         assert_eq!(inject.ordinal, Some(1));
         assert_eq!(inject.shift.as_deref(), Some("At.Shift.AFTER"));
         assert_eq!(inject.cancellable, Some(true));
+        assert!(report.mixin_evidence.iter().any(|item| item.annotation == "Shadow"));
     }
 
     #[test]
