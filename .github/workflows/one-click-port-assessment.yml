@@ -157,7 +157,7 @@ jobs:
           source_url = selected.get("source_url") or ""
           status = {"status":"unavailable","source_url":source_url,"reason":"no_public_github_source_url"}
           repo_info = {}
-          match = re.match(r"^https?://github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:\\.git)?(?:[/?#].*)?$", source_url)
+          match = re.match(r"^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:\.git)?(?:[/?#].*)?$", source_url)
           if match:
               owner, repo = match.group(1), match.group(2).removesuffix(".git")
               headers = {"User-Agent":"horizon-rust-mod-port/0.7","Accept":"application/vnd.github+json"}
@@ -181,21 +181,19 @@ jobs:
                           if total > 100 * 1024 * 1024: raise ValueError("Source archive exceeds 100 MiB safety limit")
                           output.write(chunk)
                   with zipfile.ZipFile("source-repository.zip") as archive:
-                      bad = archive.testzip()
-                      if bad: raise ValueError("Source ZIP integrity check failed at " + bad)
                       license_texts = []
                       dependency_files = []
                       for name in archive.namelist():
                           base = name.rsplit("/", 1)[-1].lower()
                           if base in ("license", "license.txt", "license.md", "copying", "notice", "notice.txt", "license.rst"):
                               try:
-                                  raw = archive.read(name)[:65536]
-                                  license_texts.append({"path":name,"truncated":len(archive.read(name)) > 65536,"text":raw.decode("utf-8",errors="replace")})
+                                  with archive.open(name) as entry: raw = entry.read(65537)
+                                  license_texts.append({"path":name,"truncated":len(raw) > 65536,"text":raw[:65536].decode("utf-8",errors="replace")})
                               except Exception: pass
                           if base in ("fabric.mod.json","quilt.mod.json","mods.toml","neoforge.mods.toml","pom.xml","build.gradle","build.gradle.kts","gradle.properties","libs.versions.toml"):
                               try:
-                                  raw = archive.read(name)[:65536]
-                                  dependency_files.append({"path":name,"truncated":len(archive.read(name)) > 65536,"content":raw.decode("utf-8",errors="replace")})
+                                  with archive.open(name) as entry: raw = entry.read(65537)
+                                  dependency_files.append({"path":name,"truncated":len(raw) > 65536,"content":raw[:65536].decode("utf-8",errors="replace")})
                               except Exception: pass
                   Path("source-license-evidence.json").write_text(json.dumps(license_texts,indent=2),encoding="utf-8")
                   Path("source-dependency-evidence.json").write_text(json.dumps(dependency_files,indent=2),encoding="utf-8")
