@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use tree_sitter::{Node, Parser};
 
 const MAX_DECLARATIONS_PER_FILE: usize = 20_000;
+const MAX_EVENT_HOOKS: usize = 20_000;
 const MAX_CALLS_PER_FILE: usize = 100_000;
 const MAX_FEATURE_EVIDENCE: usize = 2_000;
 
@@ -10,6 +11,7 @@ const MAX_FEATURE_EVIDENCE: usize = 2_000;
 pub struct JavaAnalysis {
     pub parsed_source_files: usize,
     pub syntax_error_files: usize,
+    pub syntax_error_paths: Vec<String>,
     pub skipped_oversize_files: usize,
     pub packages: Vec<String>,
     pub imports: Vec<String>,
@@ -238,7 +240,7 @@ fn walk_ast(
             line,
             event_like,
         });
-        if event_like {
+        if event_like && output.event_hooks.len() < MAX_EVENT_HOOKS {
             output.event_hooks.push(EventHook {
                 source_file: path.to_string(),
                 owner: next_owner.clone(),
@@ -252,7 +254,7 @@ fn walk_ast(
     if matches!(kind, "marker_annotation" | "annotation") {
         let annotation = node_text(node, source);
         let lower = annotation.to_ascii_lowercase();
-        if lower.contains("subscribe") || lower.contains("event") || lower.contains("callback") {
+        if (lower.contains("subscribe") || lower.contains("event") || lower.contains("callback"))\n            && output.event_hooks.len() < MAX_EVENT_HOOKS\n        {
             output.event_hooks.push(EventHook {
                 source_file: path.to_string(),
                 owner: next_owner.clone(),
@@ -391,6 +393,9 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
         .is_err()
     {
         output.syntax_error_files += 1;
+        if output.syntax_error_paths.len() < 2_000 {
+            output.syntax_error_paths.push(path.to_string());
+        }
         return;
     }
     let Some(tree) = parser.parse(source, None) else {
@@ -399,6 +404,9 @@ pub fn analyze_java_source(path: &str, source: &str, output: &mut JavaAnalysis) 
     };
     if tree.root_node().has_error() {
         output.syntax_error_files += 1;
+        if output.syntax_error_paths.len() < 2_000 {
+            output.syntax_error_paths.push(path.to_string());
+        }
     }
     output.parsed_source_files += 1;
 
