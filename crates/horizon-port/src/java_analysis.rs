@@ -632,6 +632,17 @@ fn walk_ast(
         }
     }
 
+    if kind == "field_declaration" {
+        let mut modifier_cursor = node.walk();
+        if let Some(modifiers) = node
+            .children(&mut modifier_cursor)
+            .find(|child| child.kind() == "modifiers")
+        {
+            let member = field_text(node, "declarator", source).unwrap_or("<field>");
+            build_mixin_evidence(path, &next_owner, member, node_text(modifiers, source), output);
+        }
+    }
+
     if matches!(kind, "method_declaration" | "constructor_declaration") {
         if let Some(name) = field_text(node, "name", source) {
             next_method = format!("{next_owner}#{name}");
