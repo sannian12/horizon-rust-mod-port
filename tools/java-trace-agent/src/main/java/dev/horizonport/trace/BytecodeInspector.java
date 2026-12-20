@@ -111,7 +111,8 @@ public final class BytecodeInspector {
                         if (readEntry(zip, 16 * 1024 * 1024, state) == null && state.truncated) break;
                         continue;
                     }
-                    byte[] bytes = readEntry(zip, MAX_CLASS_BYTES, state);
+                    int classLimit = (int) Math.min(MAX_CLASS_BYTES, MAX_TOTAL_CLASS_BYTES - state.classBytes);
+                    byte[] bytes = readEntry(zip, classLimit, state);
                     if (bytes == null) {
                         state.skippedClasses++;
                         if (state.truncated) break;
@@ -246,6 +247,10 @@ public final class BytecodeInspector {
 
         @Override
         public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+            if (state.methods.size() >= MAX_METHODS) {
+                state.truncated = true;
+                return null;
+            }
             JsonObject method = new JsonObject();
             method.addProperty("owner", owner);
             method.addProperty("name", name);
