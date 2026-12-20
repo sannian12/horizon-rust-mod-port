@@ -297,6 +297,24 @@ fn is_license_filename(name: &str) -> bool {
 
 fn parse_integration_resource(path: &str, content: &str) -> IntegrationResourceEvidence {
     let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".classtweaker") {
+        let entries = content
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                !line.is_empty()
+                    && !line.starts_with('#')
+                    && !line.to_ascii_lowercase().starts_with("classtweaker ")
+            })
+            .take(MAX_INTEGRATION_EVIDENCE_ITEMS)
+            .map(str::to_string)
+            .collect();
+        return IntegrationResourceEvidence {
+            path: path.to_string(),
+            kind: "class_tweaker".to_string(),
+            entries,
+        };
+    }
     if lower.ends_with(".accesswidener") || lower.ends_with(".aw") {
         let entries = content
             .lines()
@@ -433,7 +451,8 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
 
         if (lower.ends_with(".mixins.json")
             || lower.ends_with(".accesswidener")
-            || lower.ends_with(".aw"))
+            || lower.ends_with(".aw")
+            || lower.ends_with(".classtweaker"))
             && entry.size() <= MAX_INTEGRATION_RESOURCE_BYTES
             && integration_resources.len() < MAX_INTEGRATION_EVIDENCE_ITEMS
         {
@@ -629,6 +648,13 @@ mod tests {
         assert_eq!(access.kind, "access_widener");
         assert_eq!(access.entries.len(), 1);
         assert!(access.entries[0].starts_with("accessible class"));
+
+        let tweaker = super::parse_integration_resource(
+            "jade.classtweaker",
+            "classTweaker v1 official\\naccessible field net/minecraft/Foo bar I\\nextendable method net/minecraft/Foo tick ()V\\n",
+        );
+        assert_eq!(tweaker.kind, "class_tweaker");
+        assert_eq!(tweaker.entries.len(), 2);
     }
 
     #[test]
