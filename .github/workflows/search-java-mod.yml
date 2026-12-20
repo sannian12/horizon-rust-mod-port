@@ -19,11 +19,15 @@ permissions:
 jobs:
   search:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Search Modrinth
-        run: cargo run --release -p horizon-port -- search --query "${{ inputs.query }}" --limit "${{ inputs.limit }}" --output mod-search-results.json
+        env:
+          SEARCH_QUERY: ${{ inputs.query }}
+          SEARCH_LIMIT: ${{ inputs.limit }}
+        run: cargo run --release -p horizon-port -- search --query "$SEARCH_QUERY" --limit "$SEARCH_LIMIT" --output mod-search-results.json
       - uses: actions/upload-artifact@v4
         with:
           name: mod-search-results
