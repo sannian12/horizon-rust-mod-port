@@ -249,7 +249,7 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
         let mut entry = archive.by_index(index)?;
         let name = entry.name().to_string();
 
-        if is_mod_metadata(&name) {
+        let lower_name = name.to_ascii_lowercase();\n        if lower_name.ends_with(".java") && java_source_files.len() < 20_000 {\n            java_source_files.push(name.clone());\n        }\n        if lower_name.ends_with(".class") && compiled_class_files.len() < 50_000 {\n            compiled_class_files.push(name.clone());\n        }\n        if lower_name.ends_with("/license") || lower_name.ends_with("/license.txt")\n            || lower_name == "license" || lower_name == "license.txt"\n            || lower_name.ends_with("/copying") || lower_name == "copying"\n            || lower_name.ends_with("/notice") || lower_name == "notice" {\n            bundled_license_files.push(name.clone());\n        }\n\n        if is_mod_metadata(&name) {
             let mut bytes = Vec::with_capacity(entry.size().min(MAX_METADATA_BYTES) as usize);
             entry
                 .by_ref()
@@ -290,9 +290,40 @@ fn inspect(jar: PathBuf, output: Option<PathBuf>) -> Result<()> {
                 .into()
         },
         porting_warning: "Metadata hints are not a complete dependency or license audit. Inspect the source repository, full license text, and transitive dependencies before porting.".into(),
-        note: "Static archive inspection only. Java bytecode and build scripts were not executed. Metadata is capped at 64 KiB per file; this report is not a Rust port or a validated .hmod package.".into(),
+        note: "Static archive inspection only. Java bytecode and build scripts were not executed. Metadata is capped at 64 KiB per file; source and class inventories are bounded. This report is not a Rust port or a validated .hmod package.".into(),\n        java_source_files,\n        compiled_class_files,\n        bundled_license_files,
     };
     write_json(&report, output)
+}
+
+fn scaffold(name: String, kind: String, output_dir: PathBuf) -> Result<()> {
+    if name.trim().is_empty()
+        || !name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        bail!("name must contain only ASCII letters, numbers, '_' or '-'");
+    }
+    if !["native", "wasm"].contains(&kind.as_str()) {
+        bail!("kind must be native or wasm");
+    }
+    std::fs::create_dir_all(&output_dir)
+        .with_context(|| format!("create {}", output_dir.display()))?;
+    let status = std::process::Command::new("cargo")
+        .arg("horizon-mod")
+        .arg("new")
+        .arg(&name)
+        .arg("--template")
+        .arg(&kind)
+        .current_dir(&output_dir)
+        .status()
+        .context("could not launch cargo horizon-mod; install the official cargo-horizon-mod tool first")?;
+    if !status.success() {
+        bail!("cargo horizon-mod new failed with status {status}");
+    }
+    println!(
+        "Created official Horizon {kind} scaffold at {}",
+        output_dir.join(&name).display()
+    );
+    println!("Next: inspect the generated manifest and pinned SDK before implementing ported features.");
+    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -303,7 +334,7 @@ fn main() -> Result<()> {
             project_type,
             output,
         } => search(query, limit, project_type, output),
-        Command::Inspect { jar, output } => inspect(jar, output),
+        Command::Inspect { jar, output } => inspect(jar, output),\n        Command::Scaffold { name, kind, output_dir } => scaffold(name, kind, output_dir),
     }
 }
 
