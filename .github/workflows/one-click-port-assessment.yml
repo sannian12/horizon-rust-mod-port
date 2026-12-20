@@ -69,6 +69,8 @@ jobs:
                   return json.load(response)
 
           project_id = os.environ.get("PROJECT_ID", "").strip()
+          if not project_id and not os.environ.get("QUERY", "").strip():
+              raise SystemExit("Enter search words or an exact Modrinth project ID.")
           if project_id:
               candidates = [{"project_id": project_id, "title": project_id}]
           else:
@@ -130,17 +132,29 @@ jobs:
           print(f"Selected {project_id} / {selected.get('version_number')} for {os.environ['MC_VERSION']} ({os.environ['LOADER']})")
           PY
           python3 - <<'PY'
-          import json, urllib.request
+          import hashlib, json, urllib.request
           from pathlib import Path
           item = json.loads(Path("selected-project.json").read_text(encoding="utf-8"))
-          request = urllib.request.Request(item["download_url"], headers={"User-Agent": "horizon-rust-mod-port/0.5"})
+          expected = item.get("file_hashes", {}).get("sha512") or item.get("file_hashes", {}).get("sha1")
+          algorithm = "sha512" if item.get("file_hashes", {}).get("sha512") else "sha1"
+          if not expected:
+              raise SystemExit("Modrinth did not provide a supported checksum for the selected file.")
+          digest = hashlib.new(algorithm)
+          total = 0
+          request = urllib.request.Request(item["download_url"], headers={"User-Agent": "horizon-rust-mod-port/0.7"})
           with urllib.request.urlopen(request, timeout=90) as response, open("source-mod.jar", "wb") as output:
               while True:
                   chunk = response.read(1024 * 1024)
-                  if not chunk:
-                      break
+                  if not chunk: break
+                  total += len(chunk)
+                  if total > 500 * 1024 * 1024:
+                      raise SystemExit("Mod file exceeds the 500 MiB safety limit.")
+                  digest.update(chunk)
                   output.write(chunk)
-          item["downloaded_bytes"] = Path("source-mod.jar").stat().st_size
+          if digest.hexdigest().lower() != expected.lower():
+              raise SystemExit("Downloaded mod checksum does not match Modrinth metadata.")
+          item["downloaded_bytes"] = total
+          item["checksum_verified"] = algorithm
           Path("selected-project.json").write_text(json.dumps(item, indent=2), encoding="utf-8")
           PY
 
