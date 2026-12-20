@@ -32,3 +32,8 @@ Use the official `cargo horizon-mod` tool. Run `cargo horizon-mod check` and `ca
 
 ## Security
 Treat downloaded files as untrusted. Static inspection must not run executables, scripts, build tasks, Java classes or untrusted annotation processors. Native Horizon mods are trusted code and are not sandboxed; prefer WASM when the required API is available there.
+
+
+## 7. Resolve client smoke-test dependencies
+
+The optional client smoke test recursively follows required Modrinth dependencies. Resolution is bounded to 50 dependencies and depth 8; each file is limited to 200 MiB and the aggregate download to 500 MiB. Files must come from the Modrinth CDN, match the selected Minecraft version and loader, and pass SHA-512 or SHA-1 verification. If two required paths request different versions of the same project, that project is reported as unresolved instead of silently installing both. Dependencies without a Modrinth project/version ID are also recorded as unresolved. Optional and non-Modrinth dependencies are not automatically acquired.
