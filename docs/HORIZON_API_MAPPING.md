@@ -44,8 +44,9 @@ WebAssembly probe packages pinned to this exact SDK. Both implement
 `DrawContext`. CI checks host/WASM compatibility and builds both package kinds
 on every push touching the workflow or this document.
 
-A real client launch is separately gated by an explicit Minecraft EULA checkbox.
-When enabled, the workflow prepares the pinned 26.3 resources from Mojang's
+A real client launch is separately gated by two explicit workflow confirmations:
+the user must own Minecraft Java Edition and accept the Minecraft EULA. When both
+are enabled, the workflow prepares the pinned 26.3 resources from Mojang's
 published files, starts the official Horizon client under Xvfb/Mesa in its
 account-free `--developer-single-player` mode, loads the WebAssembly probe as a
 dev mod, and uses a screenshot plus OCR to verify the label was actually drawn.
