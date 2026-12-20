@@ -509,7 +509,13 @@ jobs:
               "source_dependency_files": len(source_dependency_evidence),
               "declared_project_license": declared_license,
               "compiled_class_files": len(inspection.get("compiled_class_files", [])),
-              "bytecode_inventory": {\n                "classes": bytecode_analysis.get("class_count", 0),\n                "methods": bytecode_analysis.get("method_count", 0),\n                "method_call_edges": bytecode_analysis.get("method_call_edges", 0),\n                "field_access_edges": bytecode_analysis.get("field_access_edges", 0),\n                "skipped_classes": bytecode_analysis.get("skipped_classes", 0)\n              },
+              "bytecode_inventory": {
+                "classes": bytecode_analysis.get("class_count", 0),
+                "methods": bytecode_analysis.get("method_count", 0),
+                "method_call_edges": bytecode_analysis.get("method_call_edges", 0),
+                "field_access_edges": bytecode_analysis.get("field_access_edges", 0),
+                "skipped_classes": bytecode_analysis.get("skipped_classes", 0)
+              },
               "archive_entries": inspection.get("archive_entry_count"),
               "license_hints": license_hints,
               "dependency_hints": dependencies,
